@@ -608,6 +608,52 @@ function machineDetail(unit) {
   return el('p', 'detail', `${shortMachine(unit.text)}: ${parts.filter(Boolean).join(' · ')}`);
 }
 
+// Første tid i kalenderen, der ikke er begyndt: så åbner vaskeriet igen.
+function nextOpening(now = new Date()) {
+  for (const day of view.days) {
+    for (const slot of day.slots) {
+      const start = new Date(`${day.date}T${slot.start}`);
+      if (start > now) return start;
+    }
+  }
+  return null;
+}
+
+// Lukkede maskiner af samme slags, side om side, bliver til én blok i stedet for ens låger.
+function machineTiles(section) {
+  const tiles = [];
+  let run = [];
+  const flush = () => {
+    if (run.length > 1) tiles.push(closedBlock(run));
+    else if (run.length) tiles.push(machine(section, run[0]));
+    run = [];
+  };
+  for (const unit of section.units) {
+    const closed = machineState(section, unit).kind === 'closed';
+    if (!closed || (run.length && isDryer(run[0]) !== isDryer(unit))) flush();
+    if (closed) run.push(unit);
+    else tiles.push(machine(section, unit));
+  }
+  flush();
+  return tiles;
+}
+
+function closedBlock(units) {
+  const names = units.map((unit) => shortMachine(unit.text));
+  const range = `${names[0]}–${names.at(-1).split(' ').pop()}`;
+  const opens = nextOpening();
+  const when = opens
+    ? (isoDate(opens) === isoDate(new Date()) ? `til ${timeOf(opens)}` : `til ${dayText(isoDate(opens))} ${timeOf(opens)}`)
+    : '';
+  const node = el('div', 'machine closed-block');
+  // Højst to kolonner, så tørretumblerne bliver på samme linje på en smal skærm med stor tekst.
+  node.style.gridColumn = `span ${Math.min(units.length, 2)}`;
+  node.setAttribute('role', 'img');
+  node.setAttribute('aria-label', `${names.join(', ')}: lukket ${when}`.trim());
+  node.append(el('span', 'closed-title', 'Lukket'), el('span', 'closed-when', when), el('span', 'name', range));
+  return node;
+}
+
 function renderLive() {
   const box = $('live');
   // En gemt index.html fra før maskinstatus kan møde en nyere app.js.
@@ -616,7 +662,7 @@ function renderLive() {
   box.hidden = !section?.units.length;
   if (box.hidden) return;
   trackMachines(section);
-  $('liveUnits').replaceChildren(...section.units.map((unit) => machine(section, unit)));
+  $('liveUnits').replaceChildren(...machineTiles(section));
   const details = section.units
     .filter((unit) => isMine(section, unit) && MACHINE_KIND[unit.status] === 'busy')
     .map(machineDetail);
@@ -720,6 +766,9 @@ function render() {
   if (!view.days.length) return;
   renderStatus();
 
+  const legend = el('div', 'legend');
+  legend.setAttribute('aria-hidden', 'true');
+  calendar.append(legend);
   const head = el('div', 'row head');
   head.append(el('span'));
   view.days[0].slots.forEach((slot) => head.append(el('span', '', slot.start)));
@@ -745,7 +794,17 @@ function render() {
     day.slots.forEach((slot) => row.append(cell(day, slot)));
     calendar.append(row);
   }
+  renderLegend(legend);
   flashHash();
+}
+
+function renderLegend(legend) {
+  const shown = LEGEND.filter(([kind]) => $('calendar').querySelector(kind === 'mine' ? '.cell.mine:not(.auto)' : `.cell.${kind}`));
+  legend.replaceChildren(...shown.map(([kind, text]) => {
+    const item = el('span', 'legend-item');
+    item.append(el('span', `swatch ${kind}`), text);
+    return item;
+  }));
 }
 
 function el(tag, className = '', text = '') {
@@ -755,7 +814,10 @@ function el(tag, className = '', text = '') {
   return node;
 }
 
-const CELL_TEXT = { free: 'Fri', mine: 'Min tur', max: 'Maks', taken: '–', past: '', active: 'I gang', pre: 'Venter', auto: 'Auto' };
+// "Optaget" står i cellen for skærmlæsere, men er skjult: en rolig grå blok siger det samme.
+const CELL_TEXT = { free: 'Fri', mine: 'Min tur', max: 'Maks', taken: 'Optaget', past: '', active: 'I gang', pre: 'Venter', auto: 'Auto' };
+// Forklaringen under tiderne viser kun de slags, der er i kalenderen lige nu, i denne rækkefølge.
+const LEGEND = [['free', 'Fri'], ['max', 'Ledig, ingen booking tilbage'], ['mine', 'Min tur'], ['auto', 'Auto'], ['pre', 'Venter'], ['taken', 'Optaget']];
 
 function cell(day, slot) {
   // Kalenderen viser en tid i gang som passeret. Kun forsiden ved, at den er din.
@@ -795,6 +857,12 @@ function sheet(...nodes) {
   $('sheetBody').replaceChildren(...nodes);
   if (!$('sheet').open) $('sheet').showModal();
   $('sheet').scrollTop = 0;
+  // Ellers lander fokus på første knap, som så får en fokusring på en touchskærm.
+  const heading = $('sheetBody').querySelector('h2');
+  if (heading) {
+    heading.tabIndex = -1;
+    heading.focus({ preventScroll: true });
+  }
 }
 
 function action(text, className, onClick) {
@@ -1215,6 +1283,7 @@ function toggleField(draft, key, text) {
   const input = el('input');
   Object.assign(input, { type: 'checkbox', checked: draft[key] === 'true' });
   input.addEventListener('change', () => { draft[key] = String(input.checked); });
+  input.setAttribute('role', 'switch');
   const label = el('label', 'toggle', text);
   label.append(input);
   return label;
