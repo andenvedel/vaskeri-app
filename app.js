@@ -274,7 +274,7 @@ function prebookRow(key) {
   const row = el('button', 'booking pre');
   row.append(
     el('strong', '', dayText(date)),
-    el('span', '', end ? `${start}–${end}` : start), el('span', 'where'),
+    el('span', '', end ? `${start}–${end}` : start), el('span', 'where', swapShort(swapChoice(key))),
     el('span', 'badge', 'Venter'),
   );
   row.addEventListener('click', () => openPrebook(key));
@@ -808,8 +808,12 @@ const closeButton = (text = 'Luk') => action(text, 'secondary', () => $('sheet')
 function openSlot(day, slot) {
   const title = el('h2', '', describe(day, slot));
   if (slot.kind === 'mine') {
-    const auto = isAutobooked(view.place, day.date, slot.start)
-      ? [el('p', 'muted', 'Booket automatisk. Er det din senest autobookede tid, slettes den, når en forhåndsbooking skal bruge pladsen.')] : [];
+    const key = slotKey(day, slot);
+    const givers = calendarId === HOME_CALENDAR_ID ? prebooks().filter((k) => swapChoice(k) === key) : [];
+    const auto = [
+      ...(isAutobooked(view.place, day.date, slot.start) ? [el('p', 'muted', 'Booket automatisk.')] : []),
+      ...givers.map((k) => el('p', '', `Slettes, hvis forhåndsbookingen ${keyLabel(k)} bliver ledig.`)),
+    ];
     return sheet(
       title, el('p', '', view.place), ...auto,
       action('Slet booking', 'danger', () => confirmCancel(day, slot)), closeButton(),
@@ -819,8 +823,8 @@ function openSlot(day, slot) {
   if (slot.kind === 'taken') {
     return sheet(
       title, el('p', 'muted', 'Optaget af en anden.'),
-      el('p', 'muted', 'Forhåndsbook, og tjekket booker tiden, hvis den bliver ledig. Har du ingen booking ledig, slettes din senest autobookede tid for at give plads.'),
-      action('Forhåndsbook denne tid', 'primary', () => setPrebook(slotKey(day, slot), true)),
+      el('p', 'muted', 'Forhåndsbook, og tjekket booker tiden, hvis den bliver ledig. Du vælger, om den skal vente på en fri booking, eller hvilken af dine tider der skal give plads.'),
+      action('Forhåndsbook denne tid', 'primary', () => choosePrebook(slotKey(day, slot))),
       closeButton(),
     );
   }
@@ -828,8 +832,8 @@ function openSlot(day, slot) {
     const nodes = [title, el('p', 'muted', 'Tiden er ledig, men du har brugt alle dine bookinger.')];
     if (calendarId === HOME_CALENDAR_ID) {
       nodes.push(
-        el('p', 'muted', 'Forhåndsbook, og tjekket booker tiden, så snart du har en booking ledig. Har du en autobooking, slettes den senest autobookede for at give plads. Dine egne bookinger røres ikke.'),
-        action('Forhåndsbook denne tid', 'primary', () => setPrebook(slotKey(day, slot), true)),
+        el('p', 'muted', 'Forhåndsbook, og tjekket booker tiden, så snart du har en booking fri. Du vælger, om den skal vente på det, eller hvilken af dine tider der skal give plads.'),
+        action('Forhåndsbook denne tid', 'primary', () => choosePrebook(slotKey(day, slot))),
       );
     }
     return sheet(...nodes, closeButton());
@@ -926,14 +930,64 @@ const isAutobooked = (place, date, start) => Boolean(place) && place === homePla
   && (saved.autobooked || []).includes(`${date} ${start}`);
 const keyLabel = (key) => `${WEEKDAYS[localDate(key.slice(0, 10)).getDay()]} ${shortDate(key.slice(0, 10))} ${key.slice(11)}`;
 
-async function setPrebook(key, add) {
+// Hvad der giver plads, når du ingen booking har fri: 'wait' (intet, vent til en af dine bookinger
+// er brugt), en af dine tider ('2026-12-17 15:00': slet netop den) eller 'auto' (den senest autobookede).
+const swapChoice = (key) => saved.prebookSwap?.[key] || 'auto';
+
+function swapText(choice) {
+  if (choice === 'wait') return 'Venter, til en af dine bookinger er brugt. Intet slettes.';
+  if (choice === 'auto') return 'Sletter din senest autobookede tid for at give plads.';
+  return `Sletter din tid ${keyLabel(choice)} for at give plads.`;
+}
+
+function swapShort(choice) {
+  if (choice === 'wait') return 'venter';
+  if (choice === 'auto') return 'seneste auto';
+  return `bytter ${keyLabel(choice)}`;
+}
+
+// Dine kommende tider i hjemmevaskeriet, som en forhåndsbooking kan bytte med.
+const myHomeBookings = () => bookings
+  .filter((b) => (!homePlace() || b.place === homePlace()) && `${b.date} ${b.start}` > nowKey())
+  .map((b) => `${b.date} ${b.start}`);
+
+function choosePrebook(key, back = closeButton('Annuller')) {
+  if (!hasControl()) return sheet(el('h2', '', 'Forhåndsbooking'), el('p', 'muted', NO_CONTROL), closeButton());
+  const current = prebooks().includes(key) ? swapChoice(key) : null;
+  const mark = (choice) => (choice === current ? ' ✓' : '');
+  const pick = (choice) => setPrebook(key, true, choice);
+  const nodes = [
+    el('h2', '', `Forhåndsbook ${keyLabel(key)}`),
+    el('p', 'muted', 'Tjekket booker tiden, når den er ledig. Har du en booking fri, bookes den bare. Hvis ikke, hvad skal så ske?'),
+    action(`Vent, til en af mine bookinger er brugt${mark('wait')}`, 'primary', () => pick('wait')),
+  ];
+  const mine = myHomeBookings();
+  if (mine.length) {
+    nodes.push(el('h3', '', 'Eller slet en af mine tider'));
+    for (const other of mine) {
+      const auto = (saved.autobooked || []).includes(other);
+      nodes.push(action(`Slet ${keyLabel(other)}${auto ? ' (auto)' : ''}${mark(other)}`, 'secondary', () => pick(other)));
+    }
+  }
+  if ((saved.autobooked || []).length || current === 'auto') {
+    nodes.push(action(`Slet den senest autobookede, når det sker${mark('auto')}`, 'secondary', () => pick('auto')));
+  }
+  nodes.push(back);
+  sheet(...nodes);
+}
+
+async function setPrebook(key, add, choice = 'auto') {
   if (!hasControl()) {
     return sheet(el('h2', '', 'Forhåndsbooking'), el('p', 'muted', NO_CONTROL), closeButton());
   }
   $('sheet').close();
-  if (!await postCommand(`${add ? 'prebook' : 'unprebook'} ${key}`)) return toast(SEND_FAILED);
+  const how = !add || choice === 'auto' ? '' : choice === 'wait' ? ' wait' : ` swap ${choice}`;
+  if (!await postCommand(`${add ? 'prebook' : 'unprebook'} ${key}${how}`)) return toast(SEND_FAILED);
   const others = (saved.prebooks || []).filter((k) => k !== key);
   saved.prebooks = add ? [...others, key].sort() : others;
+  saved.prebookSwap = { ...saved.prebookSwap };
+  if (add && choice !== 'auto') saved.prebookSwap[key] = choice;
+  else delete saved.prebookSwap[key];
   saved.prebookSentAt = Date.now();
   save();
   render();
@@ -945,13 +999,18 @@ function openPrebook(key) {
   const slot = day?.slots.find((s) => s.start === key.slice(11));
   const nodes = [
     el('h2', '', slot ? describe(day, slot) : keyLabel(key)),
-    el('p', 'muted', 'Forhåndsbooket. Tjekket booker tiden, så snart du har en booking ledig, eller sletter din senest autobookede tid for at give plads. Er tiden optaget, bookes den, hvis den bliver ledig igen.'),
+    el('p', 'muted', 'Forhåndsbooket. Tjekket booker tiden, når den er ledig og du har en booking fri.'),
+    el('p', '', swapText(swapChoice(key))),
   ];
   if (slot?.kind === 'free') {
     const bookNow = action('Book nu', 'primary', () => book(day.date, slot.index, bookNow));
     nodes.push(bookNow);
   }
-  nodes.push(action('Fjern forhåndsbooking', 'danger', () => setPrebook(key, false)), closeButton());
+  nodes.push(
+    action('Skift, hvad der giver plads', 'secondary', () => choosePrebook(key, action('Tilbage', 'secondary', () => openPrebook(key)))),
+    action('Fjern forhåndsbooking', 'danger', () => setPrebook(key, false)),
+    closeButton(),
+  );
   sheet(...nodes);
 }
 
@@ -999,16 +1058,19 @@ async function syncPrebooks() {
     lastStatus = status;
     renderHealth();
     if (!status) return;
-    const before = JSON.stringify([saved.prebooks, saved.autobooked, saved.pauseUntil, saved.settings]);
+    const before = JSON.stringify([saved.prebooks, saved.prebookSwap, saved.autobooked, saved.pauseUntil, saved.settings]);
     if (Array.isArray(status.autobooked)) saved.autobooked = status.autobooked;
-    if (Array.isArray(status.prebook) && status.sent > (saved.prebookSentAt || 0)) saved.prebooks = status.prebook;
+    if (Array.isArray(status.prebook) && status.sent > (saved.prebookSentAt || 0)) {
+      saved.prebooks = status.prebook;
+      if (status.prebook_swap && typeof status.prebook_swap === 'object') saved.prebookSwap = status.prebook_swap;
+    }
     // Med serveren står pausen i status (også en pause sat fra en notifikation). Kun en status
     // nyere end appens egen seneste kommando må overskrive den.
     if (useServer() && 'pause_until' in status && status.sent > (saved.commandSentAt || 0)) {
       saved.pauseUntil = status.pause_until || null;
       adoptSettings(status.settings);
     }
-    if (JSON.stringify([saved.prebooks, saved.autobooked, saved.pauseUntil, saved.settings]) === before) return;
+    if (JSON.stringify([saved.prebooks, saved.prebookSwap, saved.autobooked, saved.pauseUntil, saved.settings]) === before) return;
     save();
     render();
   } catch {
@@ -1315,9 +1377,9 @@ function openPrebookMenu() {
   const draft = settings();
   const waiting = prebooks();
   const list = waiting.length
-    ? waiting.map((key) => menuRow(keyLabel(key), 'Fjern', () => setPrebook(key, false), 'remove-row'))
+    ? waiting.map((key) => menuRow(keyLabel(key), swapShort(swapChoice(key)), () => openPrebook(key)))
     : [el('p', 'muted', 'Ingen. Tryk på en optaget eller fuld tid i kalenderen for at forhåndsbooke den.')];
-  settingsSheet('Forhåndsbooking', 'Går forud for autobooking. Har du ingen booking ledig, slettes din senest autobookede tid for at give plads. Dine egne bookinger røres aldrig.', draft, [
+  settingsSheet('Forhåndsbooking', 'Går forud for autobooking. For hver forhåndsbooking vælger du, om den venter, til du har en booking fri, eller om en bestemt af dine tider skal give plads. Tryk på en for at skifte eller fjerne den.', draft, [
     el('h3', '', 'Venter'),
     el('div', 'menu-group'),
     toggleField(draft, 'PREBOOK_RULE_ENABLED', 'Fast ønske: sørg for, at jeg har en tid, der passer'),
