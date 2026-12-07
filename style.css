@@ -84,7 +84,7 @@ input {
 .machine.free { --state: var(--free); }
 .machine.busy { --state: var(--busy); }
 .machine.done { --state: var(--mine); }
-.machine.reserved, .machine.wait, .machine.other { --state: var(--taken-text); }
+.machine.reserved, .machine.wait, .machine.other, .machine.closed, .machine.offline, .machine.unknown { --state: var(--taken-text); }
 .machine.wait.to-mine { --state: var(--free); }
 .machine.yours { --state: var(--free); }
 .machine.mine { border-color: var(--mine); border-top-color: var(--state); box-shadow: 0 0 0 1px var(--mine); }
@@ -101,6 +101,8 @@ input {
   font-size: .95rem; line-height: 1.2; font-weight: 700; font-variant-numeric: tabular-nums;
 }
 .door small { font-size: .62rem; font-weight: 600; }
+/* Længere tekster som "Lukket" og "Offline" skal kunne være i lågen. */
+.door.long { font-size: min(.66rem, 10.5px); padding-top: 16px; }
 .dryer .door { border-radius: 30%; }
 .machine .name { font-size: .68rem; color: var(--muted); white-space: nowrap; }
 .machine .reserved-at { font-size: .6rem; color: var(--muted); white-space: nowrap; }
@@ -135,8 +137,10 @@ input {
 .day strong { font-size: .9rem; }
 .today .day strong { color: var(--accent); }
 .dimmed .cell { opacity: .45; }
+/* Teksten bliver på én linje ("Min tur" brød ellers med stor skrift på telefonen og skubbede rækken). */
 .cell {
-  min-height: 46px; min-width: 0; padding: 0; border-radius: 8px; font-size: .78rem;
+  min-height: 46px; min-width: 0; padding: 0 2px; border-radius: 8px; font-size: min(.78rem, 3.3vw);
+  white-space: nowrap; overflow: hidden; text-overflow: clip;
   display: flex; align-items: center; justify-content: center; background: var(--taken); color: var(--taken-text);
 }
 .cell.free { background: var(--free); color: var(--free-text); font-weight: 600; }
@@ -162,7 +166,9 @@ dialog {
   background: var(--panel); color: var(--text); border-radius: 18px 18px 0 0;
 }
 dialog::backdrop { background: rgb(0 0 0 / .45); }
-#sheetBody { display: grid; gap: 10px; max-width: 480px; margin: 0 auto; }
+/* minmax(0, 1fr): lang tekst (fx i en sammenfoldet sektion) må aldrig gøre arket bredere end skærmen. */
+#sheetBody { display: grid; grid-template-columns: minmax(0, 1fr); gap: 10px; max-width: 480px; margin: 0 auto; }
+#sheetBody > * { min-width: 0; }
 #sheetBody h2 { font-size: 1.25rem; margin: 0; }
 #sheetBody h3 { font-size: .95rem; margin: 10px 0 0; }
 #sheetBody .error:empty { display: none; }

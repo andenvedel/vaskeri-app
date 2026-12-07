@@ -2,6 +2,11 @@
 
 const API = 'https://back-nortec.datpro2.dk';
 const NTFY = 'https://ntfy.sh';
+// Vores egen server (push_api.py): styring, status og push-notifikationer uden ntfy.
+// Kodeordet sættes under ☰ → App eller med et opsætningslink, der ender på #server=<kodeord>.
+const SERVER = 'https://vasketid.duckdns.org';
+// Service workeren kan ikke læse localStorage, så kodeordet lægges også her til knapperne i notifikationer.
+const CONFIG_CACHE = 'vasketider-config';
 // Vaskeriet appen åbner på, og som notifikationerne handler om.
 const HOME_CALENDAR_ID = 4;
 const ALL_CALENDARS = 0;
@@ -16,7 +21,11 @@ const LIVE_TICK_MS = 1000;
 const LIVE_SYNC_MS = 30 * 1000;
 // Maskinens værdi for "ingen resttid", fx når programmet ikke er startet.
 const NO_REMAINING_TIME = 2147483647;
-const MACHINE_KIND = { Fri: 'free', Optaget: 'busy', Reserveret: 'reserved', Færdig: 'done' };
+const MACHINE_KIND = { Fri: 'free', Optaget: 'busy', Reserveret: 'reserved', Færdig: 'done', 'Offline.': 'offline', Offline: 'offline' };
+// Maskinens egen statustekst, den e-vaskeris app viser. Oversigten siger fx "Fri", selvom vaskeriet har
+// lukket. Der findes ingen liste over alle tekster, så en ukendt tekst vises, som den er.
+// Set indtil videre: FRI, OPTAGET, RESERVERET, FÆRDIG, LUKKET.
+const MACHINE_TEXT = { FRI: 'free', OPTAGET: 'busy', RESERVERET: 'reserved', FÆRDIG: 'done', LUKKET: 'closed' };
 // En reserveret maskine kan startes, når din egen tid starter inden for så mange minutter.
 const RESERVED_FOR_YOU_MINUTES = 60;
 // Maskinens egen tekst er afkortet til displayet her ("Centri-").
@@ -379,12 +388,14 @@ function displayText(script, id) {
 
 // Svaret er JavaScript beregnet til at blive kørt i maskinens SVG. Her læses det kun som tekst.
 function parseMachineState(script) {
+  const label = displayText(script, 'S').toUpperCase();
   const seconds = Number(/\bB\w+=(-?\d+);/.exec(script)?.[1] ?? NaN);
-  if (Number.isNaN(seconds)) return null;
+  if (Number.isNaN(seconds) && !label) return null;
   const process = /\bI\w+='(\w*)'/.exec(script)?.[1];
   return {
     seconds: seconds > 0 && seconds < NO_REMAINING_TIME ? seconds : null,
     done: process === 'Washer_Process_Done',
+    label,
     program: displayText(script, 'P'),
     phase: PHASE_TEXT[process] || displayText(script, 'C'),
     percent: /p>(\d+)/.exec(script)?.[1] ?? null,
@@ -397,8 +408,8 @@ async function syncMachine(unit) {
     const response = await fetch(`${API}/download/${folder}/Ajax.ashx?${token}`, { cache: 'no-store' });
     const state = parseMachineState(await response.text());
     if (!state) return;
-    const { seconds, done, ...details } = state;
-    Object.assign(unit, details);
+    const { seconds, done, label, ...details } = state;
+    Object.assign(unit, details, { label });
     // Maskinen ved det med det samme. Den almindelige status følger først et par minutter efter.
     if (done) Object.assign(unit, { status: 'Færdig', endsAt: null, exact: false });
     if (seconds !== null) Object.assign(unit, { endsAt: Date.now() + seconds * 1000, exact: true });
@@ -410,7 +421,8 @@ async function syncMachine(unit) {
 async function syncMachines(sections = live) {
   liveSynced = Date.now();
   const units = liveSection(sections)?.units || [];
-  await Promise.all(units.filter((unit) => unit.ref && MACHINE_KIND[unit.status] === 'busy').map(syncMachine));
+  // Alle maskiner, ikke kun de optagede: kun maskinens egen tekst siger fx LUKKET.
+  await Promise.all(units.filter((unit) => unit.ref).map(syncMachine));
 }
 
 // Ét kald dækker alle vaskerier, så skift af vaskeri koster ingen ekstra kald.
@@ -504,6 +516,9 @@ const timeOf = (date) => clock(date.getHours() * 60 + date.getMinutes());
 
 // Hvad en maskine betyder for dig lige nu: { kind, until, exact, next, reservedAt }.
 function machineState(section, unit) {
+  // Maskinens egen tekst vinder, hvor oversigten ikke kender tilstanden (fx LUKKET om natten).
+  const own = unit.label ? MACHINE_TEXT[unit.label] ?? 'unknown' : null;
+  if (own === 'closed' || own === 'unknown') return { kind: own };
   const kind = MACHINE_KIND[unit.status] || 'other';
   if (kind === 'reserved' && turnSoon(section.title)) return { kind: 'yours' };
   if (isDryer(unit)) return { kind: kind === 'done' && !isMine(section, unit) ? 'free' : kind };
@@ -543,13 +558,18 @@ function freeState(kind, section, unit) {
 }
 
 const minutesUntil = (date) => Math.max(1, Math.ceil((date - Date.now()) / 60000));
-const DOOR_TEXT = { free: 'Fri', done: 'Klar', yours: 'Din' };
+const DOOR_TEXT = { free: 'Fri', done: 'Klar', yours: 'Din', closed: 'Lukket', offline: 'Offline' };
+const capitalize = (text) => text.charAt(0).toUpperCase() + text.slice(1).toLowerCase();
+const unknownText = (unit) => capitalize((unit.label || unit.status).split(/\s+/)[0]).slice(0, 8);
 
 function door(unit, state) {
   const node = el('span', 'door');
   const seconds = secondsLeft(unit);
   if (state.kind === 'wait') node.textContent = `${state.exact ? '' : '≤'}${minutesUntil(state.until)}`;
-  else if (seconds === null) node.textContent = DOOR_TEXT[state.kind] || unit.status.slice(0, 3);
+  else if (seconds === null) {
+    node.textContent = state.kind === 'unknown' ? unknownText(unit) : DOOR_TEXT[state.kind] || unit.status.slice(0, 3);
+    node.classList.toggle('long', node.textContent.length > 4);
+  }
   else if (!unit.exact) node.textContent = String(Math.ceil(seconds / 60));
   else node.append(el('span', '', String(Math.floor(seconds / 60))), el('small', '', `:${pad(seconds % 60)}`));
   return node;
@@ -561,6 +581,7 @@ function stateText(unit, state) {
     return `${who} om ${state.exact ? '' : 'højst '}${minutesUntil(state.until)} min (kl. ${timeOf(state.until)})`;
   }
   if (state.kind === 'yours') return 'kan startes til din tid';
+  if (['closed', 'offline', 'unknown'].includes(state.kind)) return (unit.label || unit.status).toLowerCase().replace(/\.$/, '');
   return state.reservedAt ? `${unit.status}, reserveret ${timeOf(state.reservedAt)}` : unit.status;
 }
 
@@ -906,11 +927,11 @@ const isAutobooked = (place, date, start) => Boolean(place) && place === homePla
 const keyLabel = (key) => `${WEEKDAYS[localDate(key.slice(0, 10)).getDay()]} ${shortDate(key.slice(0, 10))} ${key.slice(11)}`;
 
 async function setPrebook(key, add) {
-  if (!saved.topic) {
-    return sheet(el('h2', '', 'Forhåndsbooking'), el('p', 'muted', 'Indtast dit ntfy-emne under ☰ → App først.'), closeButton());
+  if (!hasControl()) {
+    return sheet(el('h2', '', 'Forhåndsbooking'), el('p', 'muted', NO_CONTROL), closeButton());
   }
   $('sheet').close();
-  if (!await postCommand(`${add ? 'prebook' : 'unprebook'} ${key}`)) return toast('Kunne ikke sende til ntfy');
+  if (!await postCommand(`${add ? 'prebook' : 'unprebook'} ${key}`)) return toast(SEND_FAILED);
   const others = (saved.prebooks || []).filter((k) => k !== key);
   saved.prebooks = add ? [...others, key].sort() : others;
   saved.prebookSentAt = Date.now();
@@ -938,9 +959,9 @@ function openPrebook(key) {
 let lastStatus;
 
 function statusHealth(status, now = Date.now()) {
-  if (!status) return { ok: false, text: 'Intet hørt fra tjekket de sidste 12 timer' };
+  if (!status) return { ok: false, text: useServer() ? 'Tjekket har ikke meldt sig endnu' : 'Intet hørt fra tjekket de sidste 12 timer' };
   const age = now - status.sent;
-  if (age > STATUS_STALE_MS) return { ok: false, text: `Tjekket meldte sig sidst ${timeAgo(age)}` };
+  if (age > (useServer() ? SERVER_STATUS_STALE_MS : STATUS_STALE_MS)) return { ok: false, text: `Tjekket meldte sig sidst ${timeAgo(age)}` };
   if (status.failing) return { ok: false, text: 'Tjekket kan ikke læse kalenderen lige nu' };
   return { ok: true, text: `Tjekket kører · meldte sig ${timeAgo(age)}` };
 }
@@ -948,7 +969,7 @@ function statusHealth(status, now = Date.now()) {
 function renderHealth() {
   const dot = $('health');
   if (!dot) return;
-  dot.hidden = !saved.topic || lastStatus === undefined;
+  dot.hidden = !hasControl() || lastStatus === undefined;
   if (dot.hidden) return;
   const health = statusHealth(lastStatus);
   dot.classList.toggle('bad', !health.ok);
@@ -956,19 +977,38 @@ function renderHealth() {
   dot.title = health.text;
 }
 
+// Serveren er sandheden om indstillingerne: en ny telefon (eller beta-appen) må aldrig sende
+// sine standardværdier over dem. Tom betyder standard hos tjekket, så standarden bruges her.
+function adoptSettings(server) {
+  if (!server || typeof server !== 'object') return;
+  const adopted = {};
+  for (const key of Object.keys(DEFAULT_SETTINGS)) {
+    if (typeof server[key] !== 'string') continue;
+    adopted[key] = server[key] === '' && DEFAULT_SETTINGS[key] !== '' ? DEFAULT_SETTINGS[key] : server[key];
+  }
+  saved.settings = { ...saved.settings, ...adopted };
+  saved.settingsFromServer = true;
+}
+
 // Tjekket fjerner en forhåndsbooking, når den er booket eller tiden er gået. Kun en status
 // sendt efter appens egen seneste besked må overskrive listen. Autobookingerne kendes kun herfra.
 async function syncPrebooks() {
-  if (!saved.topic) return;
+  if (!hasControl()) return;
   try {
     const status = await fetchStatus();
     lastStatus = status;
     renderHealth();
     if (!status) return;
-    const before = JSON.stringify([saved.prebooks, saved.autobooked]);
+    const before = JSON.stringify([saved.prebooks, saved.autobooked, saved.pauseUntil, saved.settings]);
     if (Array.isArray(status.autobooked)) saved.autobooked = status.autobooked;
     if (Array.isArray(status.prebook) && status.sent > (saved.prebookSentAt || 0)) saved.prebooks = status.prebook;
-    if (JSON.stringify([saved.prebooks, saved.autobooked]) === before) return;
+    // Med serveren står pausen i status (også en pause sat fra en notifikation). Kun en status
+    // nyere end appens egen seneste kommando må overskrive den.
+    if (useServer() && 'pause_until' in status && status.sent > (saved.commandSentAt || 0)) {
+      saved.pauseUntil = status.pause_until || null;
+      adoptSettings(status.settings);
+    }
+    if (JSON.stringify([saved.prebooks, saved.autobooked, saved.pauseUntil, saved.settings]) === before) return;
     save();
     render();
   } catch {
@@ -994,8 +1034,28 @@ const controlUrl = () => `${NTFY}/${encodeURIComponent(saved.topic)}-styring`;
 const settings = () => ({ ...DEFAULT_SETTINGS, ...saved.settings });
 const washPauseDays = () => Number(settings().WASH_PAUSE_DAYS);
 
+const useServer = () => Boolean(saved.serverPassword);
+const hasControl = () => useServer() || Boolean(saved.topic);
+const NO_CONTROL = 'Forbind til tjekket under ☰ → App først.';
+const SEND_FAILED = 'Kunne ikke sende til tjekket';
+
+async function server(path, options = {}) {
+  const headers = { Authorization: `Bearer ${saved.serverPassword}` };
+  if (options.body) headers['Content-Type'] = 'application/json';
+  const response = await fetch(`${SERVER}${path}`, { ...options, headers, cache: 'no-store' });
+  if (response.status === 401) throw new Error('Forkert kodeord til tjekket.');
+  if (!response.ok) throw new Error(`Serveren svarede ${response.status}.`);
+  return response.json();
+}
+
 async function postCommand(command) {
   try {
+    if (useServer()) {
+      await server('/api/command', { method: 'POST', body: JSON.stringify({ command }) });
+      saved.commandSentAt = Date.now();
+      save();
+      return true;
+    }
     const response = await fetch(controlUrl(), { method: 'POST', body: command });
     return response.ok;
   } catch {
@@ -1005,7 +1065,7 @@ async function postCommand(command) {
 
 async function sendCommand(command, until) {
   $('sheet').close();
-  if (!await postCommand(command)) return toast('Kunne ikke sende til ntfy');
+  if (!await postCommand(command)) return toast(SEND_FAILED);
   saved.pauseUntil = until;
   save();
   render();
@@ -1017,8 +1077,8 @@ function pauseDays(days) {
 }
 
 function openPause() {
-  if (!saved.topic) {
-    return sheet(el('h2', '', 'Pause'), el('p', 'muted', 'Indtast dit ntfy-emne under ☰ først.'), closeButton());
+  if (!hasControl()) {
+    return sheet(el('h2', '', 'Pause'), el('p', 'muted', NO_CONTROL), closeButton());
   }
   const nodes = [
     el('h2', '', 'Pause for afbud'),
@@ -1034,8 +1094,9 @@ function openPause() {
 }
 
 // En pause sat fra notifikationen kendes kun af ntfy, så den hentes herfra.
+// Med serveren kommer den i stedet med status (se syncPrebooks).
 async function syncPause() {
-  if (!saved.topic) return;
+  if (useServer() || !saved.topic) return;
   try {
     const response = await fetch(`${controlUrl()}/json?poll=1&since=12h`);
     const messages = (await response.text()).split('\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -1148,7 +1209,11 @@ function startOptions(anyText) {
 }
 
 function settingsProblem(draft) {
-  if (!saved.topic) return 'Indtast dit ntfy-emne under App først.';
+  if (!hasControl()) return NO_CONTROL;
+  if (useServer() && !saved.settingsFromServer) {
+    syncPrebooks();
+    return 'Henter dine indstillinger fra tjekket. Prøv igen om et øjeblik.';
+  }
   if (!draft.NOTIFY_WEEKDAYS || !draft.AUTOBOOK_WEEKDAYS || !draft.PREBOOK_RULE_WEEKDAYS) return 'Vælg mindst én ugedag.';
   for (const prefix of ['NOTIFY', 'AUTOBOOK', 'PREBOOK_RULE']) {
     const earliest = draft[`${prefix}_EARLIEST_START`];
@@ -1167,7 +1232,7 @@ async function saveSettings(draft, button, message) {
   const sent = await postCommand(`settings ${JSON.stringify(draft)}`);
   button.disabled = false;
   if (!sent) {
-    message.textContent = 'Kunne ikke sende til ntfy.';
+    message.textContent = `${SEND_FAILED}.`;
     return;
   }
   saved.settings = draft;
@@ -1188,14 +1253,14 @@ function settingsSheet(title, intro, draft, fields, extra = []) {
 function sendTest(button) {
   button.disabled = true;
   postCommand('test').then((sent) => {
-    button.textContent = sent ? 'Sendt' : 'Kunne ikke sende til ntfy';
+    button.textContent = sent ? 'Sendt' : SEND_FAILED;
   });
 }
 
 function openNotifications() {
   const draft = settings();
   const test = action('Send testbesked gennem tjekket', 'secondary', () => sendTest(test));
-  test.disabled = !saved.topic;
+  test.disabled = !hasControl();
   settingsSheet('Notifikationer', '', draft, [
     toggleField(draft, 'NOTIFY_ENABLED', 'Besked om afbud'),
     section('Hvilke afbud', () => windowSummary(draft, 'NOTIFY'), [
@@ -1272,7 +1337,7 @@ function confirmAutobookReset() {
     el('p', '', 'Tider du selv har slettet, kan bookes automatisk igen, og loggen under Status ryddes.'),
     el('p', 'muted', 'Dine indstillinger og bookinger ændres ikke. Passer en ledig tid, kan den blive booket med det samme.'),
     action('Ja, nulstil', 'danger', async () => {
-      if (!await postCommand('reset-autobook')) toast('Kunne ikke sende til ntfy');
+      if (!await postCommand('reset-autobook')) toast(SEND_FAILED);
       openAutobook();
     }),
     action('Tilbage', 'secondary', openAutobook),
@@ -1280,6 +1345,10 @@ function confirmAutobookReset() {
 }
 
 function openAppSettings() {
+  const password = el('input');
+  password.type = 'password';
+  password.value = saved.serverPassword || '';
+  password.autocomplete = 'off';
   const topic = el('input');
   topic.value = saved.topic || '';
   topic.autocapitalize = 'off';
@@ -1288,24 +1357,34 @@ function openAppSettings() {
   const laundries = saved.laundries?.length ? saved.laundries : [{ id: calendarId, title: view.place }];
   sheet(
     el('h2', '', 'App'),
-    field('ntfy-emne', topic),
+    field('Kodeord til tjekket', password),
+    field('ntfy-emne (den gamle vej, bruges kun uden kodeord)', topic),
     selectField(draft, 'start', 'Åbn på vaskeri', laundries.map(({ id, title }) => [String(id), title])),
     action('Gem', 'primary', () => {
+      saved.serverPassword = password.value.trim();
       saved.topic = topic.value.trim();
       saved.startLaundry = Number(draft.start);
       save();
+      storeWorkerConfig();
       $('sheet').close();
       syncPause();
+      syncPrebooks();
     }),
     action('Tilbage', 'secondary', openMenu),
   );
 }
 
-// Tjekket melder sig hver time og ved ændringer, på et emne telefonen ikke abonnerer på.
+// Via ntfy melder tjekket sig hver time og ved ændringer. Via serveren skrives status ved hvert
+// tjek (hvert 2. minut), så her er noget galt langt hurtigere.
 const STATUS_STALE_MS = 2 * 60 * 60 * 1000;
+const SERVER_STATUS_STALE_MS = 10 * 60 * 1000;
 const statusUrl = () => `${NTFY}/${encodeURIComponent(saved.topic)}-status`;
 
 async function fetchStatus() {
+  if (useServer()) {
+    const { status } = await server('/api/status');
+    return status ? { ...status, sent: Date.parse(status.at) } : null;
+  }
   const response = await fetch(`${statusUrl()}/json?poll=1&since=12h`);
   if (!response.ok) throw new Error('Status kunne ikke hentes');
   const messages = (await response.text()).split('\n').filter(Boolean).map((line) => JSON.parse(line));
@@ -1385,7 +1464,7 @@ function statusNodes(status, now = Date.now()) {
 async function openStatus() {
   const title = el('h2', '', 'Status på tjekket');
   const back = action('Tilbage', 'secondary', openMenu);
-  if (!saved.topic) return sheet(title, el('p', 'muted', 'Indtast dit ntfy-emne under App først.'), back);
+  if (!hasControl()) return sheet(title, el('p', 'muted', NO_CONTROL), back);
   const loading = el('p', 'muted', 'Henter...');
   sheet(title, loading, back);
   let nodes;
@@ -1395,10 +1474,142 @@ async function openStatus() {
     renderHealth();
     nodes = status ? statusNodes(status) : [el('p', 'health-line bad', 'Intet hørt fra tjekket de sidste 12 timer. Serveren kan være nede.')];
   } catch {
-    nodes = [el('p', '', 'Kunne ikke hente status fra ntfy.')];
+    nodes = [el('p', '', 'Kunne ikke hente status.')];
   }
   // Arket kan være lukket eller skiftet, mens der blev hentet.
   if (loading.isConnected) sheet(title, ...nodes, back);
+}
+
+// --- Push-notifikationer direkte fra vores server ----------------------------------------------
+
+const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
+
+function keyBytes(base64) {
+  const padded = base64.replace(/-/g, '+').replace(/_/g, '/') + '='.repeat((4 - (base64.length % 4)) % 4);
+  return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+}
+
+function sameKey(subscription, key) {
+  const old = subscription.options?.applicationServerKey;
+  return Boolean(old) && new Uint8Array(old).join() === keyBytes(key).join();
+}
+
+const deviceLabel = () => (/Android/i.test(navigator.userAgent) ? 'Android' : /iPhone|iPad/i.test(navigator.userAgent) ? 'iPhone' : 'Browser');
+
+async function currentSubscription() {
+  const registration = await navigator.serviceWorker.ready;
+  return registration.pushManager.getSubscription();
+}
+
+async function storeWorkerConfig() {
+  if (!('caches' in window)) return;
+  const cache = await caches.open(CONFIG_CACHE);
+  if (saved.serverPassword) {
+    await cache.put('config', new Response(JSON.stringify({ server: SERVER, password: saved.serverPassword })));
+  } else {
+    await cache.delete('config');
+  }
+}
+
+async function enablePush() {
+  if (await Notification.requestPermission() !== 'granted') throw new Error('Notifikationer blev ikke tilladt.');
+  const { key } = await server('/api/key');
+  const registration = await navigator.serviceWorker.ready;
+  let subscription = await registration.pushManager.getSubscription();
+  // Serveren har fået ny nøgle: det gamle abonnement kan ikke modtage noget mere.
+  if (subscription && !sameKey(subscription, key)) {
+    await subscription.unsubscribe();
+    subscription = null;
+  }
+  subscription ||= await registration.pushManager.subscribe({ userVisibleOnly: true, applicationServerKey: keyBytes(key) });
+  await storeWorkerConfig();
+  await server('/api/subscribe', {
+    method: 'POST', body: JSON.stringify({ subscription: subscription.toJSON(), label: deviceLabel() }),
+  });
+  saved.pushOn = true;
+  save();
+}
+
+async function disablePush() {
+  const subscription = await currentSubscription();
+  if (subscription) {
+    await server('/api/subscribe', { method: 'DELETE', body: JSON.stringify({ endpoint: subscription.endpoint }) });
+    await subscription.unsubscribe();
+  }
+  saved.pushOn = false;
+  save();
+}
+
+// Ved hver start: serveren kan have glemt telefonen (fx efter en fejl), så den mindes om den.
+async function resyncPush() {
+  if (!pushSupported() || !useServer()) return;
+  try {
+    await storeWorkerConfig();
+    const subscription = await currentSubscription();
+    if (!subscription || Notification.permission !== 'granted') {
+      if (saved.pushOn) {
+        saved.pushOn = false;
+        save();
+      }
+      return;
+    }
+    await server('/api/subscribe', {
+      method: 'POST', body: JSON.stringify({ subscription: subscription.toJSON(), label: deviceLabel() }),
+    });
+  } catch {
+    // Prøves igen ved næste start.
+  }
+}
+
+async function openPush() {
+  const title = el('h2', '', 'Push på denne telefon');
+  const back = action('Tilbage', 'secondary', openMenu);
+  if (!pushSupported()) {
+    return sheet(title, el('p', 'muted', 'Denne browser kan ikke få notifikationer. På iPhone skal appen først lægges på hjemmeskærmen.'), back);
+  }
+  if (!useServer()) return sheet(title, el('p', 'muted', 'Indtast kodeordet til tjekket under ☰ → App først.'), back);
+  const subscription = await currentSubscription();
+  const on = Boolean(subscription) && Notification.permission === 'granted';
+  const text = on ? 'Til. Beskeder fra tjekket kommer direkte til denne telefon.'
+    : Notification.permission === 'denied' ? 'Blokeret. Tillad notifikationer for appen i telefonens indstillinger.'
+      : 'Fra.';
+  const message = el('p', 'error');
+  message.setAttribute('role', 'alert');
+  const toggle = action(on ? 'Slå fra' : 'Slå til', on ? 'secondary' : 'primary', async () => {
+    toggle.disabled = true;
+    message.textContent = '';
+    try {
+      if (on) await disablePush();
+      else await enablePush();
+      openPush();
+    } catch (error) {
+      message.textContent = error.message;
+      toggle.disabled = false;
+    }
+  });
+  const test = action('Send testnotifikation', 'secondary', async () => {
+    test.disabled = true;
+    try {
+      await server('/api/test', { method: 'POST', body: '{}' });
+      test.textContent = 'Sendt. Den kommer om et øjeblik.';
+    } catch (error) {
+      test.textContent = error.message;
+    }
+  });
+  test.hidden = !on;
+  sheet(title, el('p', on ? '' : 'muted', text), message, toggle, test, back);
+}
+
+// Opsætningslink: https://vasketid.duckdns.org/#server=<kodeord>. Kodeordet efter # sendes aldrig til
+// serveren og fjernes straks fra adresselinjen.
+function readSetupLink() {
+  const match = location.hash.match(/^#server=([A-Za-z0-9_-]{16,})$/);
+  if (!match) return;
+  saved.serverPassword = match[1];
+  save();
+  history.replaceState(null, '', location.pathname);
+  storeWorkerConfig();
+  toast('Forbundet til tjekket');
 }
 
 function menuRow(label, value, onClick, className = '') {
@@ -1416,14 +1627,16 @@ function menuGroup(title, ...rows) {
 
 function logOut() {
   // Tjekket kører videre med indstillingerne, så appen skal stadig kende dem.
-  localStorage.setItem('vaskeri', JSON.stringify({ settings: saved.settings }));
+  // Push og forbindelsen til tjekket hører til telefonen, ikke til e-vaskeri-kontoen.
+  const { settings: kept, serverPassword, pushOn } = saved;
+  localStorage.setItem('vaskeri', JSON.stringify({ settings: kept, serverPassword, pushOn }));
   location.reload();
 }
 
 function openMenu() {
   const current = settings();
   const until = activePause();
-  const health = saved.topic && lastStatus !== undefined ? statusHealth(lastStatus) : null;
+  const health = hasControl() && lastStatus !== undefined ? statusHealth(lastStatus) : null;
   const eVaskeri = menuRow('e-vaskeri-appen', 'Åbn', () => { location.href = E_VASKERI_APP; });
   sheet(
     el('h2', '', 'Indstillinger'),
@@ -1436,6 +1649,7 @@ function openMenu() {
       'Beskeder',
       menuRow('Notifikationer', onOff(current.NOTIFY_ENABLED), openNotifications),
       menuRow('Pause', until ? `Til ${shortDate(until)}` : 'Fra', openPause),
+      menuRow('Push på denne telefon', saved.pushOn ? 'Til' : 'Fra', openPush),
     ),
     ...menuGroup(
       'Tjekket',
@@ -1443,7 +1657,7 @@ function openMenu() {
     ),
     ...menuGroup(
       'Konto',
-      menuRow('App', saved.topic ? 'ntfy-emne sat' : 'Mangler ntfy-emne', openAppSettings),
+      menuRow('App', useServer() ? 'Forbundet til tjekket' : (saved.topic ? 'ntfy-emne sat' : 'Ikke forbundet'), openAppSettings),
       eVaskeri,
       menuRow('Log ud', '', logOut, 'danger-row'),
     ),
@@ -1532,6 +1746,16 @@ document.addEventListener('touchend', () => {
 setInterval(tickLive, LIVE_TICK_MS);
 setInterval(() => { if (!document.hidden && !$('app').hidden) renderNext(); }, 30 * 1000);
 
-if ('serviceWorker' in navigator) navigator.serviceWorker.register('sw.js');
+if ('serviceWorker' in navigator) {
+  navigator.serviceWorker.register('sw.js');
+  // Et tryk på en notifikation, mens appen er åben: hop til datoen og hent friske tider.
+  navigator.serviceWorker.addEventListener('message', (event) => {
+    if (event.data?.type !== 'open' || typeof event.data.hash !== 'string') return;
+    if (event.data.hash) location.hash = event.data.hash;
+    refresh();
+  });
+}
+readSetupLink();
+resyncPush();
 if (saved.user && saved.password) showApp();
 else showLogin();
