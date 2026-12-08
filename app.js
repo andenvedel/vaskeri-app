@@ -1,15 +1,14 @@
 'use strict';
 
-const API = 'https://back-nortec.datpro2.dk';
 const NTFY = 'https://ntfy.sh';
-// Vores egen server (push_api.py): styring, status og push-notifikationer uden ntfy.
-// Kodeordet sættes under ☰ → Forbindelse eller med et opsætningslink, der ender på #server=<kodeord>.
+// Vores egen server (push_api.py) er appens eneste indgang: kalender, booking, maskiner, styring, status
+// og push. Telefonen kender hverken e-vaskeri-login eller tokens. Kodeordet er appens login; det kan også
+// komme fra et opsætningslink, der ender på #server=<kodeord>.
 const SERVER = 'https://vasketid.duckdns.org';
 // Service workeren kan ikke læse localStorage, så kodeordet lægges også her til knapperne i notifikationer.
 const CONFIG_CACHE = 'vasketider-config';
 // Vaskeriet appen åbner på, og som notifikationerne handler om.
 const HOME_CALENDAR_ID = 4;
-const ALL_CALENDARS = 0;
 const RETURN_OK = 100;
 const WEEKDAYS = ['søn', 'man', 'tir', 'ons', 'tor', 'fre', 'lør'];
 // Appen erklærer linktypen evaskeri://. Kun pakkenavnet åbner Google Play i stedet.
@@ -84,28 +83,6 @@ let liveSynced = 0;
 
 class LoginRejected extends Error {}
 
-async function api(path, params) {
-  const query = new URLSearchParams({ App: 'TUK', ...params, tick: Date.now(), native: 'false' });
-  let response;
-  try {
-    // Skal slutte på ".json" uden "=", ellers svarer serveren med en HTML-side.
-    response = await fetch(`${API}/${path}/?${query}&.json`, { cache: 'no-store' });
-    return await response.json();
-  } catch {
-    throw new Error('Ingen forbindelse til e-vaskeri');
-  }
-}
-
-async function login() {
-  const data = await api('User/Login4', {
-    session: '', username: saved.user, password: saved.password,
-    language: 'da', guid: '', domain: 'https://e-vaskeri.dk',
-  });
-  if (data.Return !== RETURN_OK || !data.Session) throw new LoginRejected('Forkert login');
-  saved.session = data.Session;
-  save();
-}
-
 const pad = (n) => String(n).padStart(2, '0');
 const clock = (minutes) => `${pad(Math.floor(minutes / 60))}:${pad(minutes % 60)}`;
 const localDate = (iso) => new Date(`${iso}T00:00:00`);
@@ -139,7 +116,7 @@ function parseCalendar(data) {
       minutes += turn.Duration + crop;
       return {
         index, start: clock(start), end: clock(start + turn.Duration),
-        kind: slotKind(turn), token: turn.Session || null,
+        kind: slotKind(turn),
         // Én værdi pr. maskine i samme rækkefølge som units: 0 fri, 7 din, ellers en andens.
         occupied: turn.Occupied || null,
       };
@@ -147,39 +124,23 @@ function parseCalendar(data) {
     return { date: day.Date.slice(0, 10), slots };
   });
   return {
-    days, remaining: raw.Remaning, place: section.Title || 'Vasketider', session: data.Session,
+    days, remaining: raw.Remaning, place: section.Title || 'Vasketider',
     units: (raw.Units || []).map((unit) => unit.Text),
   };
 }
 
-async function fetchCalendar(retry = true) {
+async function fetchCalendar() {
   const requested = calendarId;
-  const data = await api('Location/Calendar5', {
-    session: saved.session || '', date: '', days: daysShown, calendarid: calendarId,
-  });
-  if (data.Return !== RETURN_OK) {
-    if (!retry) throw new Error('Kalenderen kunne ikke hentes');
-    await login();
-    return fetchCalendar(false);
-  }
+  const data = await server(`/api/calendar?id=${requested}&days=${daysShown}`);
+  if (data.Return !== RETURN_OK) throw new Error('Kalenderen kunne ikke hentes');
   const calendar = parseCalendar(data);
-  // Kun sessionen fra toppen af svaret. Tokens på de enkelte tider booker, hvis de sendes.
-  saved.session = calendar.session;
-  save();
   if (requested === calendarId) view = calendar;
   return calendar;
 }
 
 async function loadLaundries() {
   if (saved.laundries?.length) return;
-  const data = await api('Location/Calendar5', {
-    session: saved.session, date: '', days: 1, calendarid: ALL_CALENDARS,
-  });
-  if (data.Return !== RETURN_OK) return;
-  saved.session = data.Session;
-  saved.laundries = data.Sections.map((section) => ({
-    id: section.Rows[0].Calendar.CalendarId, title: section.Title,
-  }));
+  saved.laundries = await server('/api/laundries');
   save();
 }
 
@@ -234,10 +195,8 @@ function parseRunning(sections) {
 // Forsiden er rar at have, men må aldrig forhindre kalenderen i at blive vist.
 async function loadHome() {
   try {
-    const data = await api('User/Home3', { session: saved.session, locationid: '' });
+    const data = await server('/api/home');
     if (data.Return !== RETURN_OK) return;
-    saved.session = data.Session;
-    save();
     const section = data.Sections.find((s) => s.Name === 'Saldo');
     balance = section?.Rows[0]?.Columns2?.Cells[1] || null;
     bookings = parseBookings(data.Sections);
@@ -284,10 +243,11 @@ function prebookRow(key) {
   return row;
 }
 
-function untilText(minutes) {
+// Over et døgn tælles kalenderdage, så det passer med "i morgen" lige under (38 timer er ikke "2 dage").
+function untilText(minutes, date) {
   if (minutes < 60) return `om ${minutes} min`;
   if (minutes < 24 * 60) return `om ${Math.floor(minutes / 60)} t ${minutes % 60} min`;
-  const days = Math.round(minutes / (24 * 60));
+  const days = Math.round((localDate(date) - localDate(isoDate(new Date()))) / 86400000);
   return `om ${days} ${days === 1 ? 'dag' : 'dage'}`;
 }
 
@@ -317,7 +277,7 @@ function renderNext() {
   const auto = isAutobooked(next.place, next.date, next.start) ? ' · autobooket' : '';
   box.classList.toggle('active', minutes <= 0);
   box.replaceChildren(
-    el('span', 'label', minutes <= 0 ? 'Din tid er i gang' : `Din næste tid · ${untilText(minutes)}`),
+    el('span', 'label', minutes <= 0 ? 'Din tid er i gang' : `Din næste tid · ${untilText(minutes, next.date)}`),
     el('strong', '', when), el('span', 'where', `${where}${auto}`),
   );
   box.onclick = () => openBooking(next);
@@ -344,7 +304,7 @@ function renderBookings() {
 function openBooking(booking) {
   const day = view.days.find((d) => d.date === booking.date);
   const slot = booking.place === view.place ? day?.slots.find((s) => s.start === booking.start) : null;
-  // Kun kalenderens eget token må slette, og kun mens tiden stadig står som din der.
+  // Kun en tid der står som din i kalenderen, kan slettes herfra.
   if (slot?.kind === 'mine') return openSlot(day, slot);
   const active = isActive(booking);
   sheet(
@@ -407,9 +367,8 @@ function parseMachineState(script) {
 
 async function syncMachine(unit) {
   try {
-    const [folder, token] = unit.ref.split('/');
-    const response = await fetch(`${API}/download/${folder}/Ajax.ashx?${token}`, { cache: 'no-store' });
-    const state = parseMachineState(await response.text());
+    const { script } = await server(`/api/machine?ref=${encodeURIComponent(unit.ref)}`);
+    const state = parseMachineState(script);
     if (!state) return;
     const { seconds, done, label, ...details } = state;
     Object.assign(unit, details, { label });
@@ -433,12 +392,8 @@ async function loadLive() {
   if (Date.now() - liveFetched < LIVE_MIN_GAP_MS) return;
   liveFetched = Date.now();
   try {
-    const data = await api('Location/Live5', { session: saved.session });
+    const data = await server('/api/live');
     if (data.Return !== RETURN_OK) return;
-    if (data.Session) {
-      saved.session = data.Session;
-      save();
-    }
     const sections = parseLive(data);
     await syncMachines(sections);
     live = sections;
@@ -730,7 +685,7 @@ async function refresh() {
     // En tid i gang kendes kun fra forsiden, så kalenderen må tegnes igen for at vise den.
     loadHome().then(render).then(loadLive);
   } catch (error) {
-    if (error instanceof LoginRejected) return showLogin('Login blev afvist. Tjek din adgangskode.');
+    if (error instanceof LoginRejected) return showLogin('Koden passer ikke. Log ind igen.');
     toast(error.message);
   } finally {
     loading = false;
@@ -937,65 +892,26 @@ function confirmCancel(day, slot) {
   );
 }
 
-// Svaret på selve kaldet viser ikke ændringen, så vi læser kalenderen bagefter.
-async function slotBecomes(date, index, isDone) {
-  for (const delay of [0, 1500]) {
-    await new Promise((resolve) => setTimeout(resolve, delay));
-    await fetchCalendar();
-    if (isDone(view.days.find((d) => d.date === date)?.slots[index]?.kind)) return true;
-  }
-  return false;
-}
-
-async function cancelBooking(date, index, button) {
+// Serveren slår tiden op på ny, sender tokenet kun hvis tiden stadig er ledig/din, og læser kalenderen
+// bagefter. Er tiden ændret i mellemtiden, svarer den 409 med en tekst, der kan vises som den er.
+async function changeSlot(path, date, index, button, busyText, doneText) {
   button.disabled = true;
-  button.textContent = 'Sletter...';
+  button.textContent = busyText;
   try {
-    await fetchCalendar();
-    const slot = view.days.find((d) => d.date === date)?.slots[index];
-    // Samme token booker en ledig tid, så det må kun sendes for en tid der stadig er din.
-    if (slot?.kind !== 'mine' || typeof slot.token !== 'string') {
-      $('sheet').close();
-      toast(slot?.kind === 'mine' ? 'Tiden kan ikke slettes her' : 'Bookingen findes ikke længere');
-      return refresh();
-    }
-    await api('Location/Calendar5', {
-      session: slot.token, date: `#${date}`, days: 8, calendarid: calendarId,
+    const { ok } = await server(path, {
+      method: 'POST', body: JSON.stringify({ calendar: calendarId, date, index }),
     });
-    const cancelled = await slotBecomes(date, index, (kind) => kind !== 'mine');
     $('sheet').close();
-    toast(cancelled ? 'Booking slettet' : 'Kunne ikke slette. Tjek kalenderen.');
+    toast(ok ? doneText : 'Kunne ikke bekræfte. Tjek kalenderen.');
   } catch (error) {
     $('sheet').close();
-    toast(`${error.message}. Tjek kalenderen.`);
+    toast(error.message);
   }
   await refresh();
 }
 
-async function book(date, index, button) {
-  button.disabled = true;
-  button.textContent = 'Booker...';
-  try {
-    // Hent friske data: tiden kan være taget, og et gammelt token virker måske ikke.
-    await fetchCalendar();
-    const slot = view.days.find((d) => d.date === date)?.slots[index];
-    if (slot?.kind !== 'free' || !slot.token) {
-      render();
-      $('sheet').close();
-      return toast('Tiden er desværre taget');
-    }
-    await api('Location/Calendar5', {
-      session: slot.token, date: `#${date}`, days: 8, calendarid: calendarId,
-    });
-    const confirmed = await slotBecomes(date, index, (kind) => kind === 'mine');
-    $('sheet').close();
-    toast(confirmed ? 'Booket!' : 'Kunne ikke bekræfte. Tjek kalenderen.');
-  } catch (error) {
-    $('sheet').close();
-    toast(`${error.message}. Tjek kalenderen.`);
-  }
-  await refresh();
-}
+const book = (date, index, button) => changeSlot('/api/book', date, index, button, 'Booker...', 'Booket!');
+const cancelBooking = (date, index, button) => changeSlot('/api/cancel', date, index, button, 'Sletter...', 'Booking slettet');
 
 // Forhåndsbookinger holdes af tjekket, som kun ser hjemmevaskeriet. Appen kender dem fra
 // sine egne beskeder og fra tjekkets status.
@@ -1191,10 +1107,16 @@ const SEND_FAILED = 'Kunne ikke sende til overvågningen';
 async function server(path, options = {}) {
   const headers = { Authorization: `Bearer ${saved.serverPassword}` };
   if (options.body) headers['Content-Type'] = 'application/json';
-  const response = await fetch(`${SERVER}${path}`, { ...options, headers, cache: 'no-store' });
-  if (response.status === 401) throw new Error('Forkert kodeord til overvågningen.');
-  if (!response.ok) throw new Error(`Serveren svarede ${response.status}.`);
-  return response.json();
+  let response;
+  try {
+    response = await fetch(`${SERVER}${path}`, { ...options, headers, cache: 'no-store' });
+  } catch {
+    throw new Error('Ingen forbindelse til serveren');
+  }
+  if (response.status === 401) throw new LoginRejected('Forkert kode');
+  const data = await response.json().catch(() => null);
+  if (!response.ok) throw new Error(data?.error || `Serveren svarede ${response.status}`);
+  return data;
 }
 
 async function postCommand(command) {
@@ -1507,7 +1429,7 @@ function openAppSettings() {
   const laundries = saved.laundries?.length ? saved.laundries : [{ id: calendarId, title: view.place }];
   sheet(
     el('h2', '', 'Forbindelse'),
-    field('Kodeord til overvågningen', password),
+    field('Kode til Vasketider', password),
     field('ntfy-emne (den gamle vej, bruges kun uden kodeord)', topic),
     selectField(draft, 'start', 'Åbn på vaskeri', laundries.map(({ id, title }) => [String(id), title])),
     action('Gem', 'primary', () => {
@@ -1775,11 +1697,17 @@ function menuGroup(title, ...rows) {
   return [el('h3', '', title), group];
 }
 
-function logOut() {
-  // Tjekket kører videre med indstillingerne, så appen skal stadig kende dem.
-  // Push og forbindelsen til tjekket hører til telefonen, ikke til e-vaskeri-kontoen.
-  const { settings: kept, serverPassword, pushOn } = saved;
-  localStorage.setItem('vaskeri', JSON.stringify({ settings: kept, serverPassword, pushOn }));
+async function logOut() {
+  // Koden er login: uden den får telefonen heller ingen notifikationer. Overvågningen kører videre
+  // med indstillingerne, så appen beholder dem.
+  try {
+    if (saved.pushOn) await disablePush();
+  } catch {
+    // Serveren fjerner selv telefonen, når push-tjenesten melder den væk.
+  }
+  localStorage.setItem('vaskeri', JSON.stringify({ settings: saved.settings }));
+  delete saved.serverPassword;
+  await storeWorkerConfig();
   location.reload();
 }
 
@@ -1827,25 +1755,25 @@ function toast(text) {
 function showLogin(message) {
   $('app').hidden = true;
   $('login').hidden = false;
-  $('user').value = saved.user || '';
   $('loginError').hidden = !message;
   $('loginError').textContent = message || '';
 }
 
 async function submitLogin(event) {
   event.preventDefault();
-  saved.user = $('user').value.trim();
-  saved.password = $('password').value;
+  const before = saved.serverPassword;
+  saved.serverPassword = $('password').value.trim();
   $('loginButton').disabled = true;
   try {
-    await login();
+    await server('/api/status');
+    save();
+    storeWorkerConfig();
     $('password').value = '';
     showApp();
+    resyncPush();
   } catch (error) {
-    saved.password = '';
-    saved.session = '';
-    save();
-    showLogin(error instanceof LoginRejected ? 'Forkert mobilnr. eller password.' : error.message);
+    saved.serverPassword = before;
+    showLogin(error instanceof LoginRejected ? 'Forkert kode.' : error.message);
   } finally {
     $('loginButton').disabled = false;
   }
@@ -1903,7 +1831,14 @@ if ('serviceWorker' in navigator) {
     refresh();
   });
 }
+// Før Fase A gemte telefonen e-vaskeri-login og session. Det hører nu kun til på serveren.
+if (saved.user || saved.password || saved.session) {
+  delete saved.user;
+  delete saved.password;
+  delete saved.session;
+  save();
+}
 readSetupLink();
 resyncPush();
-if (saved.user && saved.password) showApp();
+if (saved.serverPassword) showApp();
 else showLogin();

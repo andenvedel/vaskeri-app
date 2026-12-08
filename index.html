@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://back-nortec.datpro2.dk https://ntfy.sh https://vasketid.duckdns.org; base-uri 'none'; form-action 'none'">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; manifest-src 'self'; worker-src 'self'; connect-src 'self' https://ntfy.sh https://vasketid.duckdns.org; base-uri 'none'; form-action 'none'">
 <meta name="referrer" content="no-referrer">
 <meta name="theme-color" content="#14614a">
 <title>Vasketider</title>
@@ -16,10 +16,10 @@
 <section id="login" hidden>
   <img class="login-icon" src="icon-192.png" alt="" width="72" height="72">
   <h1>Vasketider</h1>
-  <p class="muted">Log ind med din e-vaskeri-konto. Oplysningerne gemmes kun på denne telefon.</p>
+  <p class="muted">Log ind med koden til Vasketider. Den gemmes kun på denne telefon.</p>
   <form id="loginForm">
-    <label>Mobilnr. eller e-mail <input id="user" autocomplete="username" required></label>
-    <label>Adgangskode <input id="password" type="password" autocomplete="current-password" required></label>
+    <input id="user" type="hidden" autocomplete="username" value="Vasketider">
+    <label>Kode <input id="password" type="password" autocomplete="current-password" required></label>
     <p id="loginError" class="error" role="alert" hidden></p>
     <button class="primary" id="loginButton">Log ind</button>
   </form>
