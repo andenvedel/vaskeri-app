@@ -100,7 +100,7 @@ async function runCommand(command) {
     // Tjekket svarer selv med en notifikation (fx "Pause slået til"), så der vises intet her.
   } catch {
     await self.registration.showNotification('Vasketider', {
-      body: 'Kunne ikke sende til tjekket. Prøv igen fra appen.', icon: ICON, badge: BADGE, tag: 'command-failed',
+      body: 'Kunne ikke sende til overvågningen. Prøv igen fra appen.', icon: ICON, badge: BADGE, tag: 'command-failed',
     });
   }
 }

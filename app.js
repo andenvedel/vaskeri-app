@@ -3,7 +3,7 @@
 const API = 'https://back-nortec.datpro2.dk';
 const NTFY = 'https://ntfy.sh';
 // Vores egen server (push_api.py): styring, status og push-notifikationer uden ntfy.
-// Kodeordet sættes under ☰ → App eller med et opsætningslink, der ender på #server=<kodeord>.
+// Kodeordet sættes under ☰ → Forbindelse eller med et opsætningslink, der ender på #server=<kodeord>.
 const SERVER = 'https://vasketid.duckdns.org';
 // Service workeren kan ikke læse localStorage, så kodeordet lægges også her til knapperne i notifikationer.
 const CONFIG_CACHE = 'vasketider-config';
@@ -193,12 +193,15 @@ function bookingDate(day, month) {
   return isoDate(date);
 }
 
-const shortMachine = (text) => text.replace('Vaskemaskine', 'Vask').replace('Tørretumbler', 'Tørre');
+const shortMachine = (text) => tidyRange(text.replace('Vaskemaskine', 'Vask').replace('Tørretumbler', 'Tørre'));
+
+// e-vaskeri skriver både "Vask 1 - 3" og "Vask 1-3"; appen bruger altid en tankestreg uden mellemrum.
+const tidyRange = (text) => text.replace(/(\d)\s*-\s*(\d)/g, '$1–$2');
 
 function machineList(names) {
   if (names.length === 1) return shortMachine(names[0]);
   const prefix = /^\D*/.exec(shortMachine(names[0]))[0];
-  return prefix + names.map((name) => name.replace(/^\D*/, '')).join(', ');
+  return tidyRange(prefix + names.map((name) => name.replace(/^\D*/, '')).join(', '));
 }
 
 // Book.Session sletter tiden, hvis det sendes, så det læses aldrig. En tid i gang står
@@ -675,7 +678,8 @@ function renderLive() {
     details.push(el('p', 'detail', `${shortMachine(unit.text)}: ${stateText(unit, state)}`));
   }
   $('liveDetails')?.replaceChildren(...details);
-  $('liveUpdated').textContent = section.updated;
+  // e-vaskeri skriver "Aktualiseret: 23:23"; i appen hedder det Opdateret.
+  $('liveUpdated').textContent = section.updated.replace(/^\s*Aktualiseret:?\s*/i, 'Opdateret ');
 }
 
 // Tæller ned på telefonen. Der hentes kun nyt, når en maskine burde være færdig.
@@ -726,7 +730,7 @@ async function refresh() {
     // En tid i gang kendes kun fra forsiden, så kalenderen må tegnes igen for at vise den.
     loadHome().then(render).then(loadLive);
   } catch (error) {
-    if (error instanceof LoginRejected) return showLogin('Login blev afvist. Tjek dit password.');
+    if (error instanceof LoginRejected) return showLogin('Login blev afvist. Tjek din adgangskode.');
     toast(error.message);
   } finally {
     loading = false;
@@ -791,7 +795,14 @@ function render() {
     const label = el('div', 'day');
     label.append(el('strong', '', day.date === today ? 'i dag' : WEEKDAYS[date.getDay()]), el('span', '', shortDate(day.date)));
     row.append(label);
-    day.slots.forEach((slot) => row.append(cell(day, slot)));
+    const cells = day.slots.map((slot) => cell(day, slot));
+    // Er alle dagens tider gået, står der det i stedet for en tom række.
+    if (day.date === today && cells.every((node) => node.classList.contains('past'))) {
+      row.classList.add('done');
+      row.append(el('div', 'day-note', 'Ikke flere tider i dag'));
+    } else {
+      row.append(...cells);
+    }
     calendar.append(row);
   }
   renderLegend(legend);
@@ -815,9 +826,11 @@ function el(tag, className = '', text = '') {
 }
 
 // "Optaget" står i cellen for skærmlæsere, men er skjult: en rolig grå blok siger det samme.
-const CELL_TEXT = { free: 'Fri', mine: 'Min tur', max: 'Maks', taken: 'Optaget', past: '', active: 'I gang', pre: 'Venter', auto: 'Auto' };
+// Ledig uden booking tilbage står uden tekst: den bløde grønne farve og forklaringen siger det.
+const CELL_TEXT = { free: 'Fri', mine: 'Min tur', max: '', taken: 'Optaget', past: '', active: 'I gang', pre: 'Venter', auto: 'Auto' };
 // Forklaringen under tiderne viser kun de slags, der er i kalenderen lige nu, i denne rækkefølge.
-const LEGEND = [['free', 'Fri'], ['max', 'Ledig, ingen booking tilbage'], ['mine', 'Min tur'], ['auto', 'Auto'], ['pre', 'Venter'], ['taken', 'Optaget']];
+const MAX_TEXT = 'Ledig, ingen booking tilbage';
+const LEGEND = [['free', 'Fri'], ['max', MAX_TEXT], ['mine', 'Min tur'], ['auto', 'Auto'], ['pre', 'Venter'], ['taken', 'Optaget']];
 
 function cell(day, slot) {
   // Kalenderen viser en tid i gang som passeret. Kun forsiden ved, at den er din.
@@ -831,7 +844,7 @@ function cell(day, slot) {
     || (kind === 'taken' && calendarId === HOME_CALENDAR_ID);
   const node = el(interactive ? 'button' : 'div', `cell ${kind}${auto ? ' auto' : ''}`, CELL_TEXT[auto ? 'auto' : kind]);
   if (interactive) {
-    node.setAttribute('aria-label', `${describe(day, slot)}, ${auto ? 'Min tur, booket automatisk' : CELL_TEXT[kind]}`);
+    node.setAttribute('aria-label', `${describe(day, slot)}, ${auto ? 'Min tur, booket automatisk' : kind === 'max' ? MAX_TEXT : CELL_TEXT[kind]}`);
     node.addEventListener('click', () => (active ? openBooking(booking) : openSlot(day, slot)));
   }
   return node;
@@ -891,7 +904,7 @@ function openSlot(day, slot) {
   if (slot.kind === 'taken') {
     return sheet(
       title, el('p', 'muted', 'Optaget af en anden.'),
-      el('p', 'muted', 'Forhåndsbook, og tjekket booker tiden, hvis den bliver ledig. Du vælger, om den skal vente på en fri booking, eller hvilken af dine tider der skal give plads.'),
+      el('p', 'muted', 'Forhåndsbook, og overvågningen booker tiden, hvis den bliver ledig. Du vælger, om den skal vente på en fri booking, eller hvilken af dine tider der skal give plads.'),
       action('Forhåndsbook denne tid', 'primary', () => choosePrebook(slotKey(day, slot))),
       closeButton(),
     );
@@ -900,7 +913,7 @@ function openSlot(day, slot) {
     const nodes = [title, el('p', 'muted', 'Tiden er ledig, men du har brugt alle dine bookinger.')];
     if (calendarId === HOME_CALENDAR_ID) {
       nodes.push(
-        el('p', 'muted', 'Forhåndsbook, og tjekket booker tiden, så snart du har en booking fri. Du vælger, om den skal vente på det, eller hvilken af dine tider der skal give plads.'),
+        el('p', 'muted', 'Forhåndsbook, og overvågningen booker tiden, så snart du har en booking fri. Du vælger, om den skal vente på det, eller hvilken af dine tider der skal give plads.'),
         action('Forhåndsbook denne tid', 'primary', () => choosePrebook(slotKey(day, slot))),
       );
     }
@@ -1020,13 +1033,13 @@ const myHomeBookings = () => bookings
   .map((b) => `${b.date} ${b.start}`);
 
 function choosePrebook(key, back = closeButton('Annuller')) {
-  if (!hasControl()) return sheet(el('h2', '', 'Forhåndsbooking'), el('p', 'muted', NO_CONTROL), closeButton());
+  if (!hasControl()) return notConnected('Forhåndsbooking');
   const current = prebooks().includes(key) ? swapChoice(key) : null;
   const mark = (choice) => (choice === current ? ' ✓' : '');
   const pick = (choice) => setPrebook(key, true, choice);
   const nodes = [
     el('h2', '', `Forhåndsbook ${keyLabel(key)}`),
-    el('p', 'muted', 'Tjekket booker tiden, når den er ledig. Har du en booking fri, bookes den bare. Hvis ikke, hvad skal så ske?'),
+    el('p', 'muted', 'Overvågningen booker tiden, når den er ledig. Har du en booking fri, bookes den bare. Hvis ikke, hvad skal så ske?'),
     action(`Vent, til en af mine bookinger er brugt${mark('wait')}`, 'primary', () => pick('wait')),
   ];
   const mine = myHomeBookings();
@@ -1046,7 +1059,7 @@ function choosePrebook(key, back = closeButton('Annuller')) {
 
 async function setPrebook(key, add, choice = 'auto') {
   if (!hasControl()) {
-    return sheet(el('h2', '', 'Forhåndsbooking'), el('p', 'muted', NO_CONTROL), closeButton());
+    return notConnected('Forhåndsbooking');
   }
   $('sheet').close();
   const how = !add || choice === 'auto' ? '' : choice === 'wait' ? ' wait' : ` swap ${choice}`;
@@ -1067,7 +1080,7 @@ function openPrebook(key) {
   const slot = day?.slots.find((s) => s.start === key.slice(11));
   const nodes = [
     el('h2', '', slot ? describe(day, slot) : keyLabel(key)),
-    el('p', 'muted', 'Forhåndsbooket. Tjekket booker tiden, når den er ledig og du har en booking fri.'),
+    el('p', 'muted', 'Forhåndsbooket. Overvågningen booker tiden, når den er ledig og du har en booking fri.'),
     el('p', '', swapText(swapChoice(key))),
   ];
   if (slot?.kind === 'free') {
@@ -1086,11 +1099,11 @@ function openPrebook(key) {
 let lastStatus;
 
 function statusHealth(status, now = Date.now()) {
-  if (!status) return { ok: false, text: useServer() ? 'Tjekket har ikke meldt sig endnu' : 'Intet hørt fra tjekket de sidste 12 timer' };
+  if (!status) return { ok: false, text: useServer() ? 'Overvågningen har ikke meldt sig endnu' : 'Intet hørt fra overvågningen de sidste 12 timer' };
   const age = now - status.sent;
-  if (age > (useServer() ? SERVER_STATUS_STALE_MS : STATUS_STALE_MS)) return { ok: false, text: `Tjekket meldte sig sidst ${timeAgo(age)}` };
-  if (status.failing) return { ok: false, text: 'Tjekket kan ikke læse kalenderen lige nu' };
-  return { ok: true, text: `Tjekket kører · meldte sig ${timeAgo(age)}` };
+  if (age > (useServer() ? SERVER_STATUS_STALE_MS : STATUS_STALE_MS)) return { ok: false, text: `Overvågningen meldte sig sidst ${timeAgo(age)}` };
+  if (status.failing) return { ok: false, text: 'Overvågningen kan ikke læse kalenderen lige nu' };
+  return { ok: true, text: `Overvågningen kører · meldte sig ${timeAgo(age)}` };
 }
 
 function renderHealth() {
@@ -1166,14 +1179,18 @@ const washPauseDays = () => Number(settings().WASH_PAUSE_DAYS);
 
 const useServer = () => Boolean(saved.serverPassword);
 const hasControl = () => useServer() || Boolean(saved.topic);
-const NO_CONTROL = 'Forbind til tjekket under ☰ → App først.';
-const SEND_FAILED = 'Kunne ikke sende til tjekket';
+const NO_CONTROL = 'Appen er ikke forbundet til overvågningen endnu.';
+// Ark der kræver forbindelse: siger det kort og har en knap direkte til forbindelsen.
+const notConnected = (title, back = closeButton()) => sheet(
+  el('h2', '', title), el('p', 'muted', NO_CONTROL), action('Forbind', 'primary', openAppSettings), back,
+);
+const SEND_FAILED = 'Kunne ikke sende til overvågningen';
 
 async function server(path, options = {}) {
   const headers = { Authorization: `Bearer ${saved.serverPassword}` };
   if (options.body) headers['Content-Type'] = 'application/json';
   const response = await fetch(`${SERVER}${path}`, { ...options, headers, cache: 'no-store' });
-  if (response.status === 401) throw new Error('Forkert kodeord til tjekket.');
+  if (response.status === 401) throw new Error('Forkert kodeord til overvågningen.');
   if (!response.ok) throw new Error(`Serveren svarede ${response.status}.`);
   return response.json();
 }
@@ -1208,7 +1225,7 @@ function pauseDays(days) {
 
 function openPause() {
   if (!hasControl()) {
-    return sheet(el('h2', '', 'Pause'), el('p', 'muted', NO_CONTROL), closeButton());
+    return notConnected('Pause');
   }
   const nodes = [
     el('h2', '', 'Pause for afbud'),
@@ -1343,7 +1360,7 @@ function settingsProblem(draft) {
   if (!hasControl()) return NO_CONTROL;
   if (useServer() && !saved.settingsFromServer) {
     syncPrebooks();
-    return 'Henter dine indstillinger fra tjekket. Prøv igen om et øjeblik.';
+    return 'Henter dine indstillinger fra overvågningen. Prøv igen om et øjeblik.';
   }
   if (!draft.NOTIFY_WEEKDAYS || !draft.AUTOBOOK_WEEKDAYS || !draft.PREBOOK_RULE_WEEKDAYS) return 'Vælg mindst én ugedag.';
   for (const prefix of ['NOTIFY', 'AUTOBOOK', 'PREBOOK_RULE']) {
@@ -1390,7 +1407,7 @@ function sendTest(button) {
 
 function openNotifications() {
   const draft = settings();
-  const test = action('Send testbesked gennem tjekket', 'secondary', () => sendTest(test));
+  const test = action('Send testbesked', 'secondary', () => sendTest(test));
   test.disabled = !hasControl();
   settingsSheet('Notifikationer', '', draft, [
     toggleField(draft, 'NOTIFY_ENABLED', 'Besked om afbud'),
@@ -1487,8 +1504,8 @@ function openAppSettings() {
   const draft = { start: String(saved.startLaundry || HOME_CALENDAR_ID) };
   const laundries = saved.laundries?.length ? saved.laundries : [{ id: calendarId, title: view.place }];
   sheet(
-    el('h2', '', 'App'),
-    field('Kodeord til tjekket', password),
+    el('h2', '', 'Forbindelse'),
+    field('Kodeord til overvågningen', password),
     field('ntfy-emne (den gamle vej, bruges kun uden kodeord)', topic),
     selectField(draft, 'start', 'Åbn på vaskeri', laundries.map(({ id, title }) => [String(id), title])),
     action('Gem', 'primary', () => {
@@ -1593,9 +1610,9 @@ function statusNodes(status, now = Date.now()) {
 }
 
 async function openStatus() {
-  const title = el('h2', '', 'Status på tjekket');
+  const title = el('h2', '', 'Overvågning');
   const back = action('Tilbage', 'secondary', openMenu);
-  if (!hasControl()) return sheet(title, el('p', 'muted', NO_CONTROL), back);
+  if (!hasControl()) return notConnected('Overvågning', back);
   const loading = el('p', 'muted', 'Henter...');
   sheet(title, loading, back);
   let nodes;
@@ -1603,7 +1620,7 @@ async function openStatus() {
     const status = await fetchStatus();
     lastStatus = status;
     renderHealth();
-    nodes = status ? statusNodes(status) : [el('p', 'health-line bad', 'Intet hørt fra tjekket de sidste 12 timer. Serveren kan være nede.')];
+    nodes = status ? statusNodes(status) : [el('p', 'health-line bad', 'Intet hørt fra overvågningen de sidste 12 timer. Serveren kan være nede.')];
   } catch {
     nodes = [el('p', '', 'Kunne ikke hente status.')];
   }
@@ -1693,15 +1710,15 @@ async function resyncPush() {
 }
 
 async function openPush() {
-  const title = el('h2', '', 'Push på denne telefon');
+  const title = el('h2', '', 'Beskeder på denne telefon');
   const back = action('Tilbage', 'secondary', openMenu);
   if (!pushSupported()) {
     return sheet(title, el('p', 'muted', 'Denne browser kan ikke få notifikationer. På iPhone skal appen først lægges på hjemmeskærmen.'), back);
   }
-  if (!useServer()) return sheet(title, el('p', 'muted', 'Indtast kodeordet til tjekket under ☰ → App først.'), back);
+  if (!useServer()) return notConnected('Beskeder på denne telefon', back);
   const subscription = await currentSubscription();
   const on = Boolean(subscription) && Notification.permission === 'granted';
-  const text = on ? 'Til. Beskeder fra tjekket kommer direkte til denne telefon.'
+  const text = on ? 'Til. Beskeder fra overvågningen kommer direkte til denne telefon.'
     : Notification.permission === 'denied' ? 'Blokeret. Tillad notifikationer for appen i telefonens indstillinger.'
       : 'Fra.';
   const message = el('p', 'error');
@@ -1740,7 +1757,7 @@ function readSetupLink() {
   save();
   history.replaceState(null, '', location.pathname);
   storeWorkerConfig();
-  toast('Forbundet til tjekket');
+  toast('Forbundet til overvågningen');
 }
 
 function menuRow(label, value, onClick, className = '') {
@@ -1780,15 +1797,15 @@ function openMenu() {
       'Beskeder',
       menuRow('Notifikationer', onOff(current.NOTIFY_ENABLED), openNotifications),
       menuRow('Pause', until ? `Til ${shortDate(until)}` : 'Fra', openPause),
-      menuRow('Push på denne telefon', saved.pushOn ? 'Til' : 'Fra', openPush),
+      menuRow('Denne telefon', saved.pushOn ? 'Til' : 'Fra', openPush),
     ),
     ...menuGroup(
-      'Tjekket',
+      'Overvågning',
       menuRow('Status', health ? (health.ok ? 'Kører' : 'Problem') : '', openStatus, health && !health.ok ? 'warn' : ''),
     ),
     ...menuGroup(
       'Konto',
-      menuRow('App', useServer() ? 'Forbundet til tjekket' : (saved.topic ? 'ntfy-emne sat' : 'Ikke forbundet'), openAppSettings),
+      menuRow('Forbindelse', useServer() ? 'Forbundet' : (saved.topic ? 'Via ntfy' : 'Ikke forbundet'), openAppSettings),
       eVaskeri,
       menuRow('Log ud', '', logOut, 'danger-row'),
     ),
@@ -1809,7 +1826,6 @@ function showLogin(message) {
   $('app').hidden = true;
   $('login').hidden = false;
   $('user').value = saved.user || '';
-  $('topicLogin').value = saved.topic || '';
   $('loginError').hidden = !message;
   $('loginError').textContent = message || '';
 }
@@ -1818,7 +1834,6 @@ async function submitLogin(event) {
   event.preventDefault();
   saved.user = $('user').value.trim();
   saved.password = $('password').value;
-  saved.topic = $('topicLogin').value.trim();
   $('loginButton').disabled = true;
   try {
     await login();

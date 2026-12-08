@@ -47,6 +47,8 @@ button:active:not(:disabled) { transform: scale(.97); filter: brightness(.94); }
 .secondary, .button { background: var(--taken); color: var(--text); width: 100%; }
 .danger { background: var(--error); color: var(--panel); font-weight: 600; width: 100%; }
 .ghost { background: none; color: var(--text); font-size: 1.4rem; width: 48px; padding: 0; }
+/* Egne ikoner i stedet for tegn som ↻ og ☰, der ser forskellige ud fra telefon til telefon. */
+.icon svg { width: 24px; height: 24px; fill: none; stroke: currentColor; stroke-width: 2; stroke-linecap: round; stroke-linejoin: round; }
 .health { width: 32px; }
 .health span { width: 10px; height: 10px; border-radius: 50%; background: var(--free); box-shadow: 0 0 0 3px color-mix(in srgb, var(--free) 25%, transparent); }
 .health.bad span { background: var(--error); box-shadow: 0 0 0 3px color-mix(in srgb, var(--error) 25%, transparent); }
@@ -57,6 +59,7 @@ button:active:not(:disabled) { transform: scale(.97); filter: brightness(.94); }
 
 #login { max-width: 420px; margin: 0 auto; padding: 48px 20px; display: grid; gap: 12px; }
 #login h1 { font-size: 1.6rem; }
+.login-icon { width: 72px; height: 72px; border-radius: 18px; margin-bottom: 4px; box-shadow: 0 2px 8px rgb(0 0 0 / .12); }
 form { display: grid; gap: 14px; margin-top: 8px; }
 label { display: grid; gap: 4px; font-size: .9rem; color: var(--muted); }
 input {
@@ -176,6 +179,8 @@ button.cell.taken { cursor: pointer; }
 .cell.pre { background: none; border: 1.5px dashed var(--mine); color: var(--mine-soft-text); font-weight: 600; }
 .row.today { background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 10px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 7%, transparent); }
 .row.today .day { padding-left: 4px; }
+.day-note { grid-column: 2 / -1; align-self: center; font-size: .85rem; color: var(--muted); padding-left: 8px; }
+.row.today.done { padding: 6px 0; }
 
 .legend { display: flex; flex-wrap: wrap; gap: 4px 12px; padding: 10px 0 0; font-size: .72rem; color: var(--muted); }
 .legend:empty { display: none; }

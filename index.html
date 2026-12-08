@@ -14,12 +14,12 @@
 </head>
 <body>
 <section id="login" hidden>
+  <img class="login-icon" src="icon-192.png" alt="" width="72" height="72">
   <h1>Vasketider</h1>
   <p class="muted">Log ind med din e-vaskeri-konto. Oplysningerne gemmes kun på denne telefon.</p>
   <form id="loginForm">
     <label>Mobilnr. eller e-mail <input id="user" autocomplete="username" required></label>
-    <label>Password <input id="password" type="password" autocomplete="current-password" required></label>
-    <label>ntfy-emne (valgfrit, til pause og indstillinger) <input id="topicLogin" autocomplete="off" autocapitalize="off" spellcheck="false"></label>
+    <label>Adgangskode <input id="password" type="password" autocomplete="current-password" required></label>
     <p id="loginError" class="error" role="alert" hidden></p>
     <button class="primary" id="loginButton">Log ind</button>
   </form>
@@ -31,9 +31,9 @@
       <select id="laundry" aria-label="Vaskeri"></select>
       <p id="status" class="muted"></p>
     </div>
-    <button id="health" class="ghost health" aria-label="Status på tjekket" hidden><span></span></button>
-    <button id="refresh" class="ghost" aria-label="Opdater">↻</button>
-    <button id="menu" class="ghost" aria-label="Indstillinger">☰</button>
+    <button id="health" class="ghost health" aria-label="Status på overvågningen" hidden><span></span></button>
+    <button id="refresh" class="ghost icon" aria-label="Opdater"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M21 12a9 9 0 1 1-9-9c2.52 0 4.93 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/></svg></button>
+    <button id="menu" class="ghost icon" aria-label="Indstillinger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </header>
   <button id="pauseChip" class="chip on" hidden></button>
   <button id="nextBooking" class="next" hidden></button>
