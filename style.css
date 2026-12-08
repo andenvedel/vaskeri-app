@@ -167,7 +167,8 @@ input {
    tydelig nok til at se, men roligere end en blok i hver celle. */
 .cell.free { background: var(--free); color: var(--free-text); font-weight: 600; }
 .cell.mine, .cell.active { background: var(--mine); color: var(--mine-text); font-weight: 600; }
-.cell.mine.auto { background: var(--mine-soft); color: var(--mine-soft-text); }
+.cell.mine.auto { background: var(--mine-soft); color: var(--mine-soft-text); flex-direction: column; line-height: 1.15; }
+.cell.auto small { font-size: .82em; font-weight: 500; }
 .cell.max { background: var(--free-soft); color: var(--free-soft-text); font-weight: 600; }
 .cell.past { background: none; }
 .cell.taken { background: none; color: transparent; position: relative; }

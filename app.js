@@ -827,10 +827,10 @@ function el(tag, className = '', text = '') {
 
 // "Optaget" står i cellen for skærmlæsere, men er skjult: en rolig grå blok siger det samme.
 // Ledig uden booking tilbage står uden tekst: den bløde grønne farve og forklaringen siger det.
-const CELL_TEXT = { free: 'Fri', mine: 'Min tur', max: '', taken: 'Optaget', past: '', active: 'I gang', pre: 'Venter', auto: 'Auto' };
+const CELL_TEXT = { free: 'Fri', mine: 'Min tur', max: '', taken: 'Optaget', past: '', active: 'I gang', pre: 'Venter', auto: 'Min tur' };
 // Forklaringen under tiderne viser kun de slags, der er i kalenderen lige nu, i denne rækkefølge.
 const MAX_TEXT = 'Ledig, ingen booking tilbage';
-const LEGEND = [['free', 'Fri'], ['max', MAX_TEXT], ['mine', 'Min tur'], ['auto', 'Auto'], ['pre', 'Venter'], ['taken', 'Optaget']];
+const LEGEND = [['free', 'Fri'], ['max', MAX_TEXT], ['mine', 'Min tur'], ['auto', 'Min tur (Auto)'], ['pre', 'Venter'], ['taken', 'Optaget']];
 
 function cell(day, slot) {
   // Kalenderen viser en tid i gang som passeret. Kun forsiden ved, at den er din.
@@ -843,6 +843,8 @@ function cell(day, slot) {
   const interactive = ['free', 'mine', 'max', 'active', 'pre'].includes(kind)
     || (kind === 'taken' && calendarId === HOME_CALENDAR_ID);
   const node = el(interactive ? 'button' : 'div', `cell ${kind}${auto ? ' auto' : ''}`, CELL_TEXT[auto ? 'auto' : kind]);
+  // "Min tur (Auto)" er for bredt til én linje i en celle, så (Auto) står småt nedenunder.
+  if (auto) node.append(el('small', '', '(Auto)'));
   if (interactive) {
     node.setAttribute('aria-label', `${describe(day, slot)}, ${auto ? 'Min tur, booket automatisk' : kind === 'max' ? MAX_TEXT : CELL_TEXT[kind]}`);
     node.addEventListener('click', () => (active ? openBooking(booking) : openSlot(day, slot)));
