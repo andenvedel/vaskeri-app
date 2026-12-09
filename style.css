@@ -288,3 +288,23 @@ details.section .fields { display: grid; gap: 10px; padding: 4px 14px 14px; }
 .health-line::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--free); flex: none; }
 .health-line.bad { background: color-mix(in srgb, var(--error) 14%, var(--panel)); }
 .health-line.bad::before { background: var(--error); }
+
+/* Ønsker: rækkefølgen er prioriteten, så nummer og flyt-knapper står ved hver. */
+.wish-row { display: grid; grid-template-columns: minmax(0, 1fr) 40px 40px; align-items: center; }
+.wish-row + .wish-row { border-top: 1px solid var(--line); }
+.wish-row .menu-row { min-height: 60px; padding: 8px 6px 8px 12px; }
+.wish-row .move { width: 40px; min-height: 44px; font-size: 1.1rem; color: var(--muted); }
+.wish-row .move:disabled { opacity: .25; }
+.wish-rank {
+  flex: none; width: 24px; height: 24px; border-radius: 50%; display: grid; place-items: center;
+  background: var(--mine-soft); color: var(--mine-soft-text); font-size: .8rem; font-weight: 700;
+}
+.wish-text { display: grid; gap: 2px; min-width: 0; text-align: left; }
+.wish-text .title { font-weight: 500; white-space: normal; }
+.wish-text .value { text-align: left; white-space: normal; }
+.pad { padding: 12px 14px; }
+.weekdays.times { grid-template-columns: repeat(5, 1fr); }
+.weekdays.times .weekday { font-size: .8rem; }
+/* Genveje i kalenderen: et tryk på et tidspunkt eller en dag starter et fast ønske. */
+.head-time { min-height: 0; padding: 0; background: none; color: inherit; font: inherit; width: 100%; }
+button.day { min-height: 0; padding: 0; background: none; color: inherit; font-family: inherit; font-size: .78rem; line-height: 1.2; text-align: left; align-items: flex-start; justify-content: center; border-radius: 6px; }

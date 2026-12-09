@@ -223,23 +223,25 @@ function bookingRow(booking) {
   const where = booking.place === view.place ? booking.machines : `${booking.place} · ${booking.machines}`;
   row.append(el('strong', '', when), el('span', '', `${booking.start}–${booking.end}`), el('span', 'where', where));
   if (active) row.append(el('span', 'badge', 'I gang'));
-  else if (isAutobooked(booking.place, booking.date, booking.start)) row.append(el('span', 'badge auto', 'Auto'));
+  else if (isWishBooked(booking.place, booking.date, booking.start)) row.append(el('span', 'badge auto', 'Auto'));
   row.addEventListener('click', () => openBooking(booking));
   return row;
 }
 
-function prebookRow(key) {
-  const date = key.slice(0, 10);
-  const start = key.slice(11);
-  const end = view.place && calendarId === HOME_CALENDAR_ID
-    ? view.days.find((d) => d.date === date)?.slots.find((s) => s.start === start)?.end : null;
+// Et ønske der ikke er booket endnu: stiplet og med "Ikke booket", så det aldrig ligner en booking.
+function wishRowShort(wish) {
   const row = el('button', 'booking pre');
-  row.append(
-    el('strong', '', dayText(date)),
-    el('span', '', end ? `${start}–${end}` : start), el('span', 'where', swapShort(swapChoice(key))),
-    el('span', 'badge', 'Venter'),
-  );
-  row.addEventListener('click', () => openPrebook(key));
+  if (wish.kind === 'slot') {
+    const date = wish.slot.slice(0, 10);
+    const start = wish.slot.slice(11);
+    const end = view.place && calendarId === HOME_CALENDAR_ID
+      ? view.days.find((d) => d.date === date)?.slots.find((s) => s.start === start)?.end : null;
+    row.append(el('strong', '', dayText(date)), el('span', '', end ? `${start}–${end}` : start), el('span', 'where', 'ønske'));
+  } else {
+    row.append(el('strong', '', 'Ønske'), el('span', 'where', wishTitle(wish)));
+  }
+  row.append(el('span', 'badge', 'Ikke booket'));
+  row.addEventListener('click', () => openWish(wish));
   return row;
 }
 
@@ -274,7 +276,7 @@ function renderNext() {
   const minutes = Math.ceil((startsAt - new Date()) / 60000);
   const where = next.place === view.place ? next.machines : `${next.place} · ${next.machines}`;
   const when = minutes <= 0 ? `I gang, slutter ${next.end}` : `${dayText(next.date)} ${next.start}–${next.end}`;
-  const auto = isAutobooked(next.place, next.date, next.start) ? ' · autobooket' : '';
+  const auto = isWishBooked(next.place, next.date, next.start) ? ' · booket efter dit ønske' : '';
   box.classList.toggle('active', minutes <= 0);
   box.replaceChildren(
     el('span', 'label', minutes <= 0 ? 'Din tid er i gang' : `Din næste tid · ${untilText(minutes, next.date)}`),
@@ -290,13 +292,13 @@ function renderBookings() {
   // Den næste tid står allerede i kortet øverst.
   const next = $('nextBooking') ? nextBooking() : null;
   const rest = bookings.filter((booking) => booking !== next);
-  const waiting = prebooks();
+  // Ønsker der venter: bestemte tider efter tid, faste ønsker til sidst.
+  const waiting = wishList().filter((w) => w.kind !== 'booking' && !w.held && w.state !== 'saving');
   box.hidden = !rest.length && !waiting.length;
   box.querySelector('h2').textContent = next ? 'Senere' : 'Mine bookinger';
-  // Bookinger og forhåndsbookinger i én liste efter tid.
   const rows = [
     ...rest.map((booking) => [`${booking.date} ${booking.start}`, bookingRow(booking)]),
-    ...waiting.map((key) => [key, prebookRow(key)]),
+    ...waiting.map((wish) => [wish.kind === 'slot' ? wish.slot : `~${wish.id}`, wishRowShort(wish)]),
   ].sort(([a], [b]) => a.localeCompare(b));
   $('bookingList').replaceChildren(...rows.map(([, row]) => row));
 }
@@ -681,7 +683,7 @@ async function refresh() {
     await loadLaundries();
     renderLaundries();
     syncPause();
-    syncPrebooks();
+    syncStatus();
     // En tid i gang kendes kun fra forsiden, så kalenderen må tegnes igen for at vise den.
     loadHome().then(render).then(loadLive);
   } catch (error) {
@@ -728,9 +730,17 @@ function render() {
   const legend = el('div', 'legend');
   legend.setAttribute('aria-hidden', 'true');
   calendar.append(legend);
+  // I hjemmevaskeriet starter et tryk på et tidspunkt eller en dag et nyt fast ønske med det udfyldt.
+  const shortcuts = calendarId === HOME_CALENDAR_ID && hasControl();
   const head = el('div', 'row head');
   head.append(el('span'));
-  view.days[0].slots.forEach((slot) => head.append(el('span', '', slot.start)));
+  view.days[0].slots.forEach((slot) => {
+    if (!shortcuts) return head.append(el('span', '', slot.start));
+    const button = el('button', 'head-time', slot.start);
+    button.setAttribute('aria-label', `Nyt fast ønske kl. ${slot.start}`);
+    button.addEventListener('click', () => editPattern(null, { starts: [slot.start] }));
+    return head.append(button);
+  });
   calendar.append(head);
 
   const today = isoDate(new Date());
@@ -747,8 +757,12 @@ function render() {
     row.id = `d${day.date}`;
     if (day.date === today) row.classList.add('today');
     if (calendarId === HOME_CALENDAR_ID && pausedUntil && day.date < pausedUntil) row.classList.add('dimmed');
-    const label = el('div', 'day');
+    const label = el(shortcuts ? 'button' : 'div', 'day');
     label.append(el('strong', '', day.date === today ? 'i dag' : WEEKDAYS[date.getDay()]), el('span', '', shortDate(day.date)));
+    if (shortcuts) {
+      label.setAttribute('aria-label', `Nyt fast ønske om ${WEEKDAYS[date.getDay()]}en`);
+      label.addEventListener('click', () => editPattern(null, { weekdays: [(date.getDay() + 6) % 7] }));
+    }
     row.append(label);
     const cells = day.slots.map((slot) => cell(day, slot));
     // Er alle dagens tider gået, står der det i stedet for en tom række.
@@ -785,16 +799,16 @@ function el(tag, className = '', text = '') {
 const CELL_TEXT = { free: 'Fri', mine: 'Min tur', max: '', taken: 'Optaget', past: '', active: 'I gang', pre: 'Venter', auto: 'Min tur' };
 // Forklaringen under tiderne viser kun de slags, der er i kalenderen lige nu, i denne rækkefølge.
 const MAX_TEXT = 'Ledig, ingen booking tilbage';
-const LEGEND = [['free', 'Fri'], ['max', MAX_TEXT], ['mine', 'Min tur'], ['auto', 'Min tur (Auto)'], ['pre', 'Venter'], ['taken', 'Optaget']];
+const LEGEND = [['free', 'Fri'], ['max', MAX_TEXT], ['mine', 'Min tur'], ['auto', 'Min tur (Auto)'], ['pre', 'Ønsket, ikke booket'], ['taken', 'Optaget']];
 
 function cell(day, slot) {
   // Kalenderen viser en tid i gang som passeret. Kun forsiden ved, at den er din.
   // Listen fra forsiden kan være forældet lige efter en sletning, så tiden skal også være nu.
   const booking = slot.kind === 'mine' ? null : bookingAt(day.date, slot.start);
   const active = Boolean(booking) && isActive(booking);
-  const waiting = slot.kind !== 'mine' && slot.kind !== 'past' && isPrebooked(day, slot);
+  const waiting = slot.kind !== 'mine' && slot.kind !== 'past' && isWished(day, slot);
   const kind = active ? 'active' : waiting ? 'pre' : slot.kind;
-  const auto = kind === 'mine' && isAutobooked(view.place, day.date, slot.start);
+  const auto = kind === 'mine' && isWishBooked(view.place, day.date, slot.start);
   const interactive = ['free', 'mine', 'max', 'active', 'pre'].includes(kind)
     || (kind === 'taken' && calendarId === HOME_CALENDAR_ID);
   const node = el(interactive ? 'button' : 'div', `cell ${kind}${auto ? ' auto' : ''}`, CELL_TEXT[auto ? 'auto' : kind]);
@@ -847,22 +861,30 @@ function openSlot(day, slot) {
   const title = el('h2', '', describe(day, slot));
   if (slot.kind === 'mine') {
     const key = slotKey(day, slot);
-    const givers = calendarId === HOME_CALENDAR_ID ? prebooks().filter((k) => swapChoice(k) === key) : [];
-    const auto = [
-      ...(isAutobooked(view.place, day.date, slot.start) ? [el('p', 'muted', 'Booket automatisk.')] : []),
-      ...givers.map((k) => el('p', '', `Slettes, hvis forhåndsbookingen ${keyLabel(k)} bliver ledig.`)),
-    ];
+    const home = calendarId === HOME_CALENDAR_ID;
+    const byWish = isWishBooked(view.place, day.date, slot.start);
+    const yielding = home && givingWay(key);
+    const info = [];
+    if (byWish) info.push(el('p', 'muted', 'Booket efter dit ønske.'));
+    if (yielding) info.push(el('p', '', 'Må give plads for ønsker over den i listen.'));
+    const extra = [];
+    if (home && !byWish && hasControl()) {
+      extra.push(yielding
+        ? action('Må ikke give plads alligevel', 'secondary', () => { $('sheet').close(); saveWishes(wishList().filter((w) => w !== yielding), 'Bookingen er fredet igen'); })
+        : action('Må give plads for et ønske', 'secondary', () => placeWish({ id: newId(), kind: 'booking', slot: key }, () => openSlot(day, slot))));
+    }
     return sheet(
-      title, el('p', '', view.place), ...auto,
+      title, el('p', '', view.place), ...info, ...extra,
       action('Slet booking', 'danger', () => confirmCancel(day, slot)), closeButton(),
     );
   }
-  if (isPrebooked(day, slot)) return openPrebook(slotKey(day, slot));
+  const wished = calendarId === HOME_CALENDAR_ID ? slotWish(slotKey(day, slot)) : null;
+  if (wished) return openWish(wished);
   if (slot.kind === 'taken') {
     return sheet(
       title, el('p', 'muted', 'Optaget af en anden.'),
-      el('p', 'muted', 'Forhåndsbook, og overvågningen booker tiden, hvis den bliver ledig. Du vælger, om den skal vente på en fri booking, eller hvilken af dine tider der skal give plads.'),
-      action('Forhåndsbook denne tid', 'primary', () => choosePrebook(slotKey(day, slot))),
+      el('p', 'muted', 'Ønsk tiden, og overvågningen booker den, hvis den bliver ledig. Du vælger bagefter, hvor den skal stå blandt dine ønsker.'),
+      action('Ønsk denne tid', 'primary', () => wishForSlot(day, slot)),
       closeButton(),
     );
   }
@@ -870,8 +892,8 @@ function openSlot(day, slot) {
     const nodes = [title, el('p', 'muted', 'Tiden er ledig, men du har brugt alle dine bookinger.')];
     if (calendarId === HOME_CALENDAR_ID) {
       nodes.push(
-        el('p', 'muted', 'Forhåndsbook, og overvågningen booker tiden, så snart du har en booking fri. Du vælger, om den skal vente på det, eller hvilken af dine tider der skal give plads.'),
-        action('Forhåndsbook denne tid', 'primary', () => choosePrebook(slotKey(day, slot))),
+        el('p', 'muted', 'Ønsk tiden, og overvågningen booker den, så snart du har en booking fri, eller tager pladsen fra et ønske længere nede på listen.'),
+        action('Ønsk denne tid', 'primary', () => wishForSlot(day, slot)),
       );
     }
     return sheet(...nodes, closeButton());
@@ -913,104 +935,255 @@ async function changeSlot(path, date, index, button, busyText, doneText) {
 const book = (date, index, button) => changeSlot('/api/book', date, index, button, 'Booker...', 'Booket!');
 const cancelBooking = (date, index, button) => changeSlot('/api/cancel', date, index, button, 'Sletter...', 'Booking slettet');
 
-// Forhåndsbookinger holdes af tjekket, som kun ser hjemmevaskeriet. Appen kender dem fra
-// sine egne beskeder og fra tjekkets status.
+// --- Ønsker -------------------------------------------------------------------------------------
+// Én liste i prioriteret rækkefølge (se wishes.py på serveren). Overvågningen ejer listen; appen
+// viser den fra status og sender hele den ændrede liste med den udgave, den så. Ændrede listen sig
+// imens, afvises den, og appen henter den igen.
 const slotKey = (day, slot) => `${day.date} ${slot.start}`;
 const nowKey = () => { const d = new Date(); return `${isoDate(d)} ${clock(d.getHours() * 60 + d.getMinutes())}`; };
-// En tid du har booket selv, venter ikke længere, også før tjekket har nået at melde det.
-const bookedHere = (key) => calendarId === HOME_CALENDAR_ID && view.days
-  .find((d) => d.date === key.slice(0, 10))?.slots.find((s) => s.start === key.slice(11))?.kind === 'mine';
-const prebooks = () => (saved.prebooks || []).filter((key) => key > nowKey() && !bookedHere(key)).sort();
-const isPrebooked = (day, slot) => calendarId === HOME_CALENDAR_ID && prebooks().includes(slotKey(day, slot));
-// Tjekket booker kun i hjemmevaskeriet.
+// Overvågningen booker kun i hjemmevaskeriet.
 const homePlace = () => saved.laundries?.find((l) => l.id === HOME_CALENDAR_ID)?.title
   || (calendarId === HOME_CALENDAR_ID ? view.place : null);
-const isAutobooked = (place, date, start) => Boolean(place) && place === homePlace()
-  && (saved.autobooked || []).includes(`${date} ${start}`);
 const keyLabel = (key) => `${WEEKDAYS[localDate(key.slice(0, 10)).getDay()]} ${shortDate(key.slice(0, 10))} ${key.slice(11)}`;
+const wishList = () => saved.wishes || [];
+const heldKeys = () => new Set(wishList().map((w) => w.held).filter((k) => k && wishList().some((x) => x.held === k && x.kind !== 'booking')));
+// En booking lavet af et ønske ("Min tur (Auto)").
+const isWishBooked = (place, date, start) => Boolean(place) && place === homePlace() && heldKeys().has(`${date} ${start}`);
+// En bestemt tid du ønsker, som ikke er booket endnu.
+const slotWish = (key) => wishList().find((w) => w.kind === 'slot' && w.slot === key && !w.held);
+const isWished = (day, slot) => calendarId === HOME_CALENDAR_ID && Boolean(slotWish(slotKey(day, slot)));
+const givingWay = (key) => wishList().find((w) => w.kind === 'booking' && w.slot === key);
+// Ugedage som i Python: 0 = mandag.
+const DAY_NAMES = SETTING_WEEKDAYS;
+const EVERY_TEXT = ['én gang', 'hver uge', 'hver 2. uge', 'hver 3. uge', 'hver 4. uge'];
+const newId = () => `w${Date.now().toString(36)}${Math.floor(Math.random() * 1296).toString(36)}`;
 
-// Hvad der giver plads, når du ingen booking har fri: 'wait' (intet, vent til en af dine bookinger
-// er brugt), en af dine tider ('2026-12-17 15:00': slet netop den) eller 'auto' (den senest autobookede).
-const swapChoice = (key) => saved.prebookSwap?.[key] || 'auto';
-
-function swapText(choice) {
-  if (choice === 'wait') return 'Venter, til en af dine bookinger er brugt. Intet slettes.';
-  if (choice === 'auto') return 'Sletter din senest autobookede tid for at give plads.';
-  return `Sletter din tid ${keyLabel(choice)} for at give plads.`;
+function wishTitle(wish) {
+  if (wish.kind === 'pattern') {
+    const days = wish.weekdays.map((d) => DAY_NAMES[d]).join(', ');
+    return `${days} · ${wish.starts.join(' › ')} · ${EVERY_TEXT[wish.every]}`;
+  }
+  if (wish.kind === 'booking') return `Din booking ${keyLabel(wish.slot)}`;
+  return keyLabel(wish.slot);
 }
 
-function swapShort(choice) {
-  if (choice === 'wait') return 'venter';
-  if (choice === 'auto') return 'seneste auto';
-  return `bytter ${keyLabel(choice)}`;
+function wishState(wish) {
+  if (wish.state === 'saving') return 'Gemmes...';
+  if (wish.kind === 'booking') return 'Må give plads';
+  if (wish.held) return `Booket: ${keyLabel(wish.held)}`;
+  if (wish.state === 'waiting_for_booking') return 'Ikke booket · venter på en fri booking';
+  if (wish.kind === 'pattern' && wish.target_week) return `Ikke booket · leder fra uge ${isoWeek(localDate(wish.target_week))}`;
+  return 'Ikke booket · venter på afbud';
 }
 
-// Dine kommende tider i hjemmevaskeriet, som en forhåndsbooking kan bytte med.
-const myHomeBookings = () => bookings
-  .filter((b) => (!homePlace() || b.place === homePlace()) && `${b.date} ${b.start}` > nowKey())
-  .map((b) => `${b.date} ${b.start}`);
+// Kun det, serveren gemmer. Tilstanden (held, state, ...) regner den selv ud.
+const plainWish = (w) => (w.kind === 'pattern'
+  ? { id: w.id, kind: w.kind, weekdays: w.weekdays, starts: w.starts, every: w.every }
+  : { id: w.id, kind: w.kind, slot: w.slot });
 
-function choosePrebook(key, back = closeButton('Annuller')) {
-  if (!hasControl()) return notConnected('Forhåndsbooking');
-  const current = prebooks().includes(key) ? swapChoice(key) : null;
-  const mark = (choice) => (choice === current ? ' ✓' : '');
-  const pick = (choice) => setPrebook(key, true, choice);
-  const nodes = [
-    el('h2', '', `Forhåndsbook ${keyLabel(key)}`),
-    el('p', 'muted', 'Overvågningen booker tiden, når den er ledig. Har du en booking fri, bookes den bare. Hvis ikke, hvad skal så ske?'),
-    action(`Vent, til en af mine bookinger er brugt${mark('wait')}`, 'primary', () => pick('wait')),
-  ];
-  const mine = myHomeBookings();
-  if (mine.length) {
-    nodes.push(el('h3', '', 'Eller slet en af mine tider'));
-    for (const other of mine) {
-      const auto = (saved.autobooked || []).includes(other);
-      nodes.push(action(`Slet ${keyLabel(other)}${auto ? ' (auto)' : ''}${mark(other)}`, 'secondary', () => pick(other)));
-    }
-  }
-  if ((saved.autobooked || []).length || current === 'auto') {
-    nodes.push(action(`Slet den senest autobookede, når det sker${mark('auto')}`, 'secondary', () => pick('auto')));
-  }
-  nodes.push(back);
-  sheet(...nodes);
-}
-
-async function setPrebook(key, add, choice = 'auto') {
-  if (!hasControl()) {
-    return notConnected('Forhåndsbooking');
-  }
-  $('sheet').close();
-  const how = !add || choice === 'auto' ? '' : choice === 'wait' ? ' wait' : ` swap ${choice}`;
-  if (!await postCommand(`${add ? 'prebook' : 'unprebook'} ${key}${how}`)) return toast(SEND_FAILED);
-  const others = (saved.prebooks || []).filter((k) => k !== key);
-  saved.prebooks = add ? [...others, key].sort() : others;
-  saved.prebookSwap = { ...saved.prebookSwap };
-  if (add && choice !== 'auto') saved.prebookSwap[key] = choice;
-  else delete saved.prebookSwap[key];
-  saved.prebookSentAt = Date.now();
+async function saveWishes(list, doneText) {
+  if (!useServer()) return notConnected('Ønsker');
+  const version = saved.wishesVersion ?? 0;
+  const plain = list.map(plainWish);
+  if (!await postCommand(`wishes ${version} ${JSON.stringify(plain)}`)) return toast(SEND_FAILED);
+  // Vises med det samme. Den næste status fra overvågningen afgør, om det blev gemt.
+  saved.wishes = list.map((w) => ({ ...w, state: w.state || 'saving' }));
+  saved.wishesSentAt = Date.now();
+  saved.wishesExpect = version + 1;
   save();
   render();
-  toast(add ? `Forhåndsbooket ${keyLabel(key)}` : 'Forhåndsbooking fjernet');
+  if (doneText) toast(doneText);
+  setTimeout(syncStatus, 4000);
 }
 
-function openPrebook(key) {
-  const day = calendarId === HOME_CALENDAR_ID ? view.days.find((d) => d.date === key.slice(0, 10)) : null;
-  const slot = day?.slots.find((s) => s.start === key.slice(11));
-  const nodes = [
-    el('h2', '', slot ? describe(day, slot) : keyLabel(key)),
-    el('p', 'muted', 'Forhåndsbooket. Overvågningen booker tiden, når den er ledig og du har en booking fri.'),
-    el('p', '', swapText(swapChoice(key))),
-  ];
-  if (slot?.kind === 'free') {
-    const bookNow = action('Book nu', 'primary', () => book(day.date, slot.index, bookNow));
-    nodes.push(bookNow);
+function wishRow(wish, index, list, onChange) {
+  const row = el('div', 'wish-row');
+  const main = el('button', 'menu-row');
+  main.append(el('span', 'wish-rank', String(index + 1)), el('span', 'wish-text'));
+  main.lastChild.append(el('span', 'title', wishTitle(wish)), el('span', 'value', wishState(wish)));
+  main.addEventListener('click', () => openWish(wish));
+  const move = (delta) => {
+    const next = [...list];
+    const [item] = next.splice(index, 1);
+    next.splice(index + delta, 0, item);
+    onChange(next);
+  };
+  const up = el('button', 'ghost move', '↑');
+  up.setAttribute('aria-label', 'Flyt op');
+  up.disabled = index === 0;
+  up.addEventListener('click', () => move(-1));
+  const down = el('button', 'ghost move', '↓');
+  down.setAttribute('aria-label', 'Flyt ned');
+  down.disabled = index === list.length - 1;
+  down.addEventListener('click', () => move(1));
+  row.append(main, up, down);
+  return row;
+}
+
+function openWishes() {
+  if (!hasControl()) return notConnected('Ønsker', action('Tilbage', 'secondary', openMenu));
+  const list = wishList();
+  const group = el('div', 'menu-group');
+  const reorder = (next) => { saveWishes(next).then(openWishes); };
+  if (list.length) group.append(...list.map((w, i) => wishRow(w, i, list, reorder)));
+  else group.append(el('p', 'muted pad', 'Ingen ønsker endnu. Tryk på en optaget tid i kalenderen, eller lav et fast ønske.'));
+  sheet(
+    el('h2', '', 'Ønsker'),
+    el('p', 'muted', 'Overvågningen booker dine ønsker i denne rækkefølge. Har du ingen booking tilbage, må et ønske tage pladsen fra det nederste punkt under sig. Dine egne bookinger røres kun, hvis de står på listen.'),
+    group,
+    action('Nyt fast ønske', 'primary', () => editPattern()),
+    action('Lad en af mine bookinger give plads', 'secondary', chooseBookingToYield),
+    action('Må booke tider, jeg selv har slettet', 'secondary', confirmWishReset),
+    action('Tilbage', 'secondary', openMenu),
+  );
+}
+
+function openWish(wish) {
+  const back = action('Tilbage', 'secondary', openWishes);
+  const remove = (text) => action(text, 'danger', () => saveWishes(wishList().filter((w) => w.id !== wish.id), 'Fjernet').then(openWishes));
+  const nodes = [el('h2', '', wishTitle(wish)), el('p', '', wishState(wish))];
+  if (wish.kind === 'pattern') {
+    nodes.push(action('Ret', 'primary', () => editPattern(wish)));
+  }
+  if (wish.kind === 'booking') {
+    nodes.push(el('p', 'muted', 'Ønsker over den i listen må slette den, når de ikke kan få en booking på anden måde.'));
   }
   nodes.push(
-    action('Skift, hvad der giver plads', 'secondary', () => choosePrebook(key, action('Tilbage', 'secondary', () => openPrebook(key)))),
-    action('Fjern forhåndsbooking', 'danger', () => setPrebook(key, false)),
-    closeButton(),
+    action('Flyt i listen', 'secondary', () => placeWish(wish, openWish)),
+    remove(wish.kind === 'booking' ? 'Må ikke give plads alligevel' : 'Fjern ønsket'),
+    back,
   );
   sheet(...nodes);
+}
+
+// Spørger, hvor punktet skal stå: det afgør, hvad det må skubbe ud, og hvad der må skubbe det.
+function placeWish(wish, back = () => openWishes()) {
+  const others = wishList().filter((w) => w.id !== wish.id);
+  const isBooking = wish.kind === 'booking';
+  const put = (index) => {
+    const next = [...others];
+    next.splice(index, 0, wish);
+    $('sheet').close();
+    saveWishes(next, isBooking ? 'Din booking må give plads' : 'Ønsket er gemt');
+  };
+  const nodes = [
+    el('h2', '', isBooking ? `Hvem må tage ${keyLabel(wish.slot)}?` : `Hvor skal ${wishTitle(wish)} stå?`),
+    el('p', 'muted', isBooking
+      ? 'Kun ønsker over den i listen må slette den, når de ikke kan få en booking på anden måde.'
+      : 'Har du en booking fri, bookes ønsket bare. Hvis ikke, må det tage pladsen fra det nederste punkt under sig. Står det nederst, venter det.'),
+  ];
+  others.forEach((other, index) => {
+    const text = isBooking ? `Over ${wishTitle(other)}` : `Over ${wishTitle(other)} — må tage dens plads`;
+    nodes.push(action(text, 'secondary', () => put(index)));
+  });
+  nodes.push(action(isBooking ? 'Nederst — alle ønsker må tage den' : 'Nederst — vent på en fri booking, tag intet', 'primary', () => put(others.length)));
+  nodes.push(action('Tilbage', 'secondary', () => back(wish)));
+  sheet(...nodes);
+}
+
+function editPattern(wish = null, preset = {}) {
+  const draft = {
+    weekdays: new Set(wish?.weekdays ?? preset.weekdays ?? []),
+    starts: [...(wish?.starts ?? preset.starts ?? [])],
+    every: wish?.every ?? 2,
+  };
+  const message = el('p', 'error');
+  message.setAttribute('role', 'alert');
+  const days = el('div', 'weekdays');
+  days.append(...DAY_NAMES.map((name, index) => {
+    const button = el('button', 'weekday', name);
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(draft.weekdays.has(index)));
+    button.addEventListener('click', () => {
+      if (draft.weekdays.has(index)) draft.weekdays.delete(index);
+      else draft.weekdays.add(index);
+      button.setAttribute('aria-pressed', String(draft.weekdays.has(index)));
+    });
+    return button;
+  }));
+  // Tiderne vælges i den rækkefølge, du foretrækker dem: tallet viser pladsen.
+  const times = el('div', 'weekdays times');
+  const drawTimes = () => times.replaceChildren(...SLOT_STARTS.map((start) => {
+    const rank = draft.starts.indexOf(start);
+    const button = el('button', 'weekday', rank < 0 ? start : `${rank + 1}. ${start}`);
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(rank >= 0));
+    button.addEventListener('click', () => {
+      draft.starts = rank >= 0 ? draft.starts.filter((s) => s !== start) : [...draft.starts, start];
+      drawTimes();
+    });
+    return button;
+  }));
+  drawTimes();
+  const every = el('select');
+  every.append(...EVERY_TEXT.map((text, value) => {
+    const option = el('option', '', text.charAt(0).toUpperCase() + text.slice(1));
+    option.value = String(value);
+    option.selected = value === draft.every;
+    return option;
+  }));
+  every.addEventListener('change', () => { draft.every = Number(every.value); });
+  const saveButton = action(wish ? 'Gem' : 'Næste', 'primary', () => {
+    if (!draft.weekdays.size) { message.textContent = 'Vælg mindst én ugedag.'; return; }
+    if (!draft.starts.length) { message.textContent = 'Vælg mindst én tid.'; return; }
+    const item = { id: wish?.id || newId(), kind: 'pattern', weekdays: [...draft.weekdays].sort(), starts: draft.starts, every: draft.every };
+    if (wish) {
+      $('sheet').close();
+      saveWishes(wishList().map((w) => (w.id === wish.id ? { ...item, state: 'saving' } : w)), 'Ønsket er gemt');
+    } else {
+      placeWish(item, () => editPattern(null, { weekdays: item.weekdays, starts: item.starts }));
+    }
+  });
+  const group = (label, node) => {
+    const box = el('div', 'group');
+    box.append(el('span', 'muted', label), node);
+    return box;
+  };
+  sheet(
+    el('h2', '', wish ? 'Ret fast ønske' : 'Nyt fast ønske'),
+    el('p', 'muted', 'Overvågningen holder én booking ad gangen for ønsket og booker den næste, når du har vasket. Hvor ofte regnes fra ugen for din seneste vask, uanset hvilken booking det var.'),
+    group('Ugedage', days),
+    group('Tider, i den rækkefølge du foretrækker dem', times),
+    field('Hvor ofte', every),
+    message, saveButton,
+    action('Tilbage', 'secondary', wish ? () => openWish(wish) : openWishes),
+  );
+}
+
+
+// Dine kommende tider i hjemmevaskeriet, som ikke allerede står på listen.
+const myHomeBookings = () => bookings
+  .filter((b) => (!homePlace() || b.place === homePlace()) && `${b.date} ${b.start}` > nowKey())
+  .map((b) => `${b.date} ${b.start}`)
+  .filter((key) => !heldKeys().has(key) && !givingWay(key));
+
+function chooseBookingToYield() {
+  const mine = myHomeBookings();
+  const nodes = [el('h2', '', 'Hvilken booking må give plads?')];
+  if (!mine.length) nodes.push(el('p', 'muted', 'Du har ingen bookinger, der ikke allerede står på listen.'));
+  for (const key of mine) {
+    nodes.push(action(keyLabel(key), 'secondary', () => placeWish({ id: newId(), kind: 'booking', slot: key }, chooseBookingToYield)));
+  }
+  nodes.push(action('Tilbage', 'secondary', openWishes));
+  sheet(...nodes);
+}
+
+function wishForSlot(day, slot) {
+  if (!hasControl()) return notConnected('Ønsker');
+  placeWish({ id: newId(), kind: 'slot', slot: slotKey(day, slot) }, () => openSlot(day, slot));
+}
+
+function confirmWishReset() {
+  sheet(
+    el('h2', '', 'Må booke tider, du selv har slettet?'),
+    el('p', '', 'Faste ønsker springer normalt over tider, du selv har slettet. Det glemmes nu, og loggen under Status ryddes.'),
+    el('p', 'muted', 'Dine ønsker og bookinger ændres ikke. Passer en ledig tid, kan den blive booket med det samme.'),
+    action('Ja, glem dem', 'danger', async () => {
+      if (!await postCommand('reset-wishes')) toast(SEND_FAILED);
+      openWishes();
+    }),
+    action('Tilbage', 'secondary', openWishes),
+  );
 }
 
 // undefined: ikke hentet endnu. null: tjekket har ikke meldt sig.
@@ -1048,20 +1221,23 @@ function adoptSettings(server) {
   saved.settingsFromServer = true;
 }
 
-// Tjekket fjerner en forhåndsbooking, når den er booket eller tiden er gået. Kun en status
-// sendt efter appens egen seneste besked må overskrive listen. Autobookingerne kendes kun herfra.
-async function syncPrebooks() {
+// Status fra overvågningen: ønskerne (og hvilke bookinger de holder), pausen og indstillingerne.
+// Kun en status nyere end appens egen seneste ændring må overskrive det, appen lige har vist.
+async function syncStatus() {
   if (!hasControl()) return;
   try {
     const status = await fetchStatus();
     lastStatus = status;
     renderHealth();
     if (!status) return;
-    const before = JSON.stringify([saved.prebooks, saved.prebookSwap, saved.autobooked, saved.pauseUntil, saved.settings]);
-    if (Array.isArray(status.autobooked)) saved.autobooked = status.autobooked;
-    if (Array.isArray(status.prebook) && status.sent > (saved.prebookSentAt || 0)) {
-      saved.prebooks = status.prebook;
-      if (status.prebook_swap && typeof status.prebook_swap === 'object') saved.prebookSwap = status.prebook_swap;
+    const before = JSON.stringify([saved.wishes, saved.wishesVersion, saved.pauseUntil, saved.settings]);
+    if (Array.isArray(status.wishes) && status.sent > (saved.wishesSentAt || 0)) {
+      if (saved.wishesExpect && (status.wishes_version ?? 0) < saved.wishesExpect) {
+        toast('Ønskerne blev ikke gemt: listen var ændret imens. Prøv igen.');
+      }
+      saved.wishes = status.wishes;
+      saved.wishesVersion = status.wishes_version ?? 0;
+      delete saved.wishesExpect;
     }
     // Med serveren står pausen i status (også en pause sat fra en notifikation). Kun en status
     // nyere end appens egen seneste kommando må overskrive den.
@@ -1069,7 +1245,7 @@ async function syncPrebooks() {
       saved.pauseUntil = status.pause_until || null;
       adoptSettings(status.settings);
     }
-    if (JSON.stringify([saved.prebooks, saved.prebookSwap, saved.autobooked, saved.pauseUntil, saved.settings]) === before) return;
+    if (JSON.stringify([saved.wishes, saved.wishesVersion, saved.pauseUntil, saved.settings]) === before) return;
     save();
     render();
   } catch {
@@ -1165,7 +1341,7 @@ function openPause() {
 }
 
 // En pause sat fra notifikationen kendes kun af ntfy, så den hentes herfra.
-// Med serveren kommer den i stedet med status (se syncPrebooks).
+// Med serveren kommer den i stedet med status (se syncStatus).
 async function syncPause() {
   if (useServer() || !saved.topic) return;
   try {
@@ -1283,11 +1459,11 @@ function startOptions(anyText) {
 function settingsProblem(draft) {
   if (!hasControl()) return NO_CONTROL;
   if (useServer() && !saved.settingsFromServer) {
-    syncPrebooks();
+    syncStatus();
     return 'Henter dine indstillinger fra overvågningen. Prøv igen om et øjeblik.';
   }
-  if (!draft.NOTIFY_WEEKDAYS || !draft.AUTOBOOK_WEEKDAYS || !draft.PREBOOK_RULE_WEEKDAYS) return 'Vælg mindst én ugedag.';
-  for (const prefix of ['NOTIFY', 'AUTOBOOK', 'PREBOOK_RULE']) {
+  if (!draft.NOTIFY_WEEKDAYS) return 'Vælg mindst én ugedag.';
+  for (const prefix of ['NOTIFY']) {
     const earliest = draft[`${prefix}_EARLIEST_START`];
     const latest = draft[`${prefix}_LATEST_START`];
     if (earliest && latest && earliest > latest) return 'Tidligste start ligger efter seneste start.';
@@ -1367,55 +1543,6 @@ function openNotifications() {
   ], [test]);
 }
 
-function openAutobook() {
-  const draft = settings();
-  settingsSheet('Autobooking', 'Booker selv ledige tider, der passer, og giver besked bagefter. Højst én tid pr. tjek. Tider du selv sletter, bookes ikke igen.', draft, [
-    toggleField(draft, 'AUTOBOOK_ENABLED', 'Book afbud automatisk'),
-    section('Hvilke tider', () => windowSummary(draft, 'AUTOBOOK'), [
-      numberField(draft, 'AUTOBOOK_MAX_DAYS_AHEAD', 'Op til så mange dage frem', 1, 30),
-      weekdayField(draft, 'AUTOBOOK_WEEKDAYS', 'Ugedage'),
-      selectField(draft, 'AUTOBOOK_EARLIEST_START', 'Tidligste start', startOptions('Alle tider')),
-      selectField(draft, 'AUTOBOOK_LATEST_START', 'Seneste start', startOptions('Alle tider')),
-    ]),
-    section('Til dig selv', () => `beholder ${draft.AUTOBOOK_KEEP_FREE} booking(er)`, [
-      numberField(draft, 'AUTOBOOK_KEEP_FREE', 'Lad så mange bookinger stå til mig selv', 0, 10),
-    ]),
-  ], [action('Nulstil autobooking', 'secondary', confirmAutobookReset)]);
-}
-
-function openPrebookMenu() {
-  const draft = settings();
-  const waiting = prebooks();
-  const list = waiting.length
-    ? waiting.map((key) => menuRow(keyLabel(key), swapShort(swapChoice(key)), () => openPrebook(key)))
-    : [el('p', 'muted', 'Ingen. Tryk på en optaget eller fuld tid i kalenderen for at forhåndsbooke den.')];
-  settingsSheet('Forhåndsbooking', 'Går forud for autobooking. For hver forhåndsbooking vælger du, om den venter, til du har en booking fri, eller om en bestemt af dine tider skal give plads. Tryk på en for at skifte eller fjerne den.', draft, [
-    el('h3', '', 'Venter'),
-    el('div', 'menu-group'),
-    toggleField(draft, 'PREBOOK_RULE_ENABLED', 'Fast ønske: sørg for, at jeg har en tid, der passer'),
-    section('Hvilke tider', () => windowSummary(draft, 'PREBOOK_RULE'), [
-      numberField(draft, 'PREBOOK_RULE_MAX_DAYS_AHEAD', 'Op til så mange dage frem', 1, 30),
-      weekdayField(draft, 'PREBOOK_RULE_WEEKDAYS', 'Ugedage'),
-      selectField(draft, 'PREBOOK_RULE_EARLIEST_START', 'Tidligste start', startOptions('Alle tider')),
-      selectField(draft, 'PREBOOK_RULE_LATEST_START', 'Seneste start', startOptions('Alle tider')),
-    ]),
-  ]);
-  $('sheetBody').querySelector('.menu-group').append(...list);
-}
-
-function confirmAutobookReset() {
-  sheet(
-    el('h2', '', 'Nulstil autobooking?'),
-    el('p', '', 'Tider du selv har slettet, kan bookes automatisk igen, og loggen under Status ryddes.'),
-    el('p', 'muted', 'Dine indstillinger og bookinger ændres ikke. Passer en ledig tid, kan den blive booket med det samme.'),
-    action('Ja, nulstil', 'danger', async () => {
-      if (!await postCommand('reset-autobook')) toast(SEND_FAILED);
-      openAutobook();
-    }),
-    action('Tilbage', 'secondary', openAutobook),
-  );
-}
-
 function openAppSettings() {
   const password = el('input');
   password.type = 'password';
@@ -1440,7 +1567,7 @@ function openAppSettings() {
       storeWorkerConfig();
       $('sheet').close();
       syncPause();
-      syncPrebooks();
+      syncStatus();
     }),
     action('Tilbage', 'secondary', openMenu),
   );
@@ -1471,26 +1598,6 @@ function timeAgo(ms) {
   return `for ${Math.floor(minutes / 60)} t ${minutes % 60} min siden`;
 }
 
-function windowSummary(server, prefix) {
-  const weekdays = server[`${prefix}_WEEKDAYS`];
-  const days = !weekdays || weekdays === ALL_WEEKDAYS ? 'alle dage' : weekdays.replaceAll(',', ', ');
-  const earliest = server[`${prefix}_EARLIEST_START`];
-  const latest = server[`${prefix}_LATEST_START`];
-  const times = earliest || latest ? `${earliest || 'start'}–${latest || 'slut'}` : 'alle tider';
-  return `${days} · ${times} · op til ${server[`${prefix}_MAX_DAYS_AHEAD`]} dage frem`;
-}
-
-function autobookSummary(server) {
-  if (server.AUTOBOOK_ENABLED !== 'true') return 'Fra';
-  return `${windowSummary(server, 'AUTOBOOK')} · beholder ${server.AUTOBOOK_KEEP_FREE || 1}`;
-}
-
-function prebookMenuText(current) {
-  const count = prebooks().length;
-  const parts = [count ? `${count} venter` : '', current.PREBOOK_RULE_ENABLED === 'true' ? 'fast ønske' : ''];
-  return parts.filter(Boolean).join(' · ') || 'Ingen';
-}
-
 function card(title, rows) {
   const box = el('section', 'card');
   box.append(el('h3', '', title));
@@ -1518,14 +1625,10 @@ function statusNodes(status, now = Date.now()) {
       pause && ['Pause til', pause],
       status.cancelled?.length && ['Slettet af dig, bookes ikke igen', keyList(status.cancelled)],
     ]),
-    card('Autobooking', [
-      ['Indstilling', autobookSummary(server)],
-      status.autobooked?.length && ['Autobookede tider', keyList(status.autobooked)],
-      status.bump_next && ['Slettes først ved forhåndsbooking', keyLabel(status.bump_next)],
-    ]),
-    card('Forhåndsbooking', [
-      ['Venter', status.prebook?.length ? keyList(status.prebook) : 'Ingen'],
-      ['Fast ønske', server.PREBOOK_RULE_ENABLED === 'true' ? windowSummary(server, 'PREBOOK_RULE') : 'Fra'],
+    card('Ønsker', [
+      ...(status.wishes || []).map((wish, i) => [`${i + 1}. ${wishTitle(wish)}`, wishState(wish)]),
+      !status.wishes?.length && ['Ingen', ''],
+      status.last_wash && ['Seneste vask', shortDate(status.last_wash)],
       status.prebook_failed?.length && ['Fejlede, prøves igen om lidt', keyList(status.prebook_failed)],
     ]),
   ];
@@ -1720,8 +1823,7 @@ function openMenu() {
     el('h2', '', 'Indstillinger'),
     ...menuGroup(
       'Booking',
-      menuRow('Autobooking', current.AUTOBOOK_ENABLED === 'true' ? windowSummary(current, 'AUTOBOOK') : 'Fra', openAutobook),
-      menuRow('Forhåndsbooking', prebookMenuText(current), openPrebookMenu),
+      menuRow('Ønsker', wishList().length ? `${wishList().length} på listen` : 'Ingen', openWishes),
     ),
     ...menuGroup(
       'Beskeder',
@@ -1837,6 +1939,13 @@ if (saved.user || saved.password || saved.session) {
   delete saved.password;
   delete saved.session;
   save();
+}
+// Før ønskerne: forhåndsbookinger og autobookinger. Status fra overvågningen erstatter dem.
+for (const old of ['prebooks', 'prebookSwap', 'prebookSentAt', 'autobooked']) {
+  if (old in saved) {
+    delete saved[old];
+    save();
+  }
 }
 readSetupLink();
 resyncPush();
