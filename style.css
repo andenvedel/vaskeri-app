@@ -143,6 +143,7 @@ input {
 .badge { font-size: .75rem; font-weight: 700; }
 .booking.pre { border-style: dashed; border-color: var(--mine); }
 .booking.pre .badge { color: var(--mine); }
+.booking.pre .badge.open { color: var(--free-soft-text); background: var(--free-soft); border-radius: 6px; padding: 2px 6px; }
 .badge.auto { font-weight: 600; color: var(--mine-soft-text); background: var(--mine-soft); border-radius: 6px; padding: 2px 6px; }
 
 #calendar { padding: 0 12px; }
