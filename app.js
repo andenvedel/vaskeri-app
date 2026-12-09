@@ -58,6 +58,7 @@ const DEFAULT_SETTINGS = {
   AUTOBOOK_EARLIEST_START: '',
   AUTOBOOK_LATEST_START: '',
   AUTOBOOK_KEEP_FREE: '1',
+  AUTOBOOK_PREFERRED_STARTS: '',
   PREBOOK_RULE_ENABLED: 'false',
   PREBOOK_RULE_MAX_DAYS_AHEAD: '14',
   PREBOOK_RULE_WEEKDAYS: ALL_WEEKDAYS,
@@ -1252,6 +1253,31 @@ function weekdayField(draft, key, text) {
   return group;
 }
 
+// Tider valgt i den rækkefølge, du foretrækker dem ("15:00,12:30"). Tallet på knappen er pladsen.
+function preferenceField(draft, key, text) {
+  const times = el('div', 'weekdays times');
+  const chosen = () => draft[key].split(',').filter(Boolean);
+  const draw = () => times.replaceChildren(...SLOT_STARTS.map((start) => {
+    const rank = chosen().indexOf(start);
+    const button = el('button', 'weekday', rank < 0 ? start : `${rank + 1}. ${start}`);
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(rank >= 0));
+    button.addEventListener('click', () => {
+      draft[key] = (rank >= 0 ? chosen().filter((s) => s !== start) : [...chosen(), start]).join(',');
+      draw();
+    });
+    return button;
+  }));
+  draw();
+  const group = el('div', 'group');
+  group.setAttribute('role', 'group');
+  group.setAttribute('aria-label', text);
+  group.append(el('span', 'muted', text), times);
+  return group;
+}
+
+const preferenceSummary = (value) => (value ? value.replaceAll(',', ' › ') : 'ingen, tidligste tid');
+
 // En sektion der viser sine værdier på én linje og foldes ud ved tryk.
 function section(title, summarize, fields, open = false) {
   const details = el('details', 'section');
@@ -1376,6 +1402,10 @@ function openAutobook() {
       weekdayField(draft, 'AUTOBOOK_WEEKDAYS', 'Ugedage'),
       selectField(draft, 'AUTOBOOK_EARLIEST_START', 'Tidligste start', startOptions('Alle tider')),
       selectField(draft, 'AUTOBOOK_LATEST_START', 'Seneste start', startOptions('Alle tider')),
+    ]),
+    section('Foretrukne tider', () => preferenceSummary(draft.AUTOBOOK_PREFERRED_STARTS), [
+      el('p', 'muted', 'Er flere tider ledige samme dag, bookes den du foretrækker. Tryk på tiderne i den rækkefølge, du vil have dem. En booket tid flyttes aldrig bagefter.'),
+      preferenceField(draft, 'AUTOBOOK_PREFERRED_STARTS', 'Bedste tid først'),
     ]),
     section('Til dig selv', () => `beholder ${draft.AUTOBOOK_KEEP_FREE} booking(er)`, [
       numberField(draft, 'AUTOBOOK_KEEP_FREE', 'Lad så mange bookinger stå til mig selv', 0, 10),

@@ -244,6 +244,8 @@ dialog[open]::backdrop { animation: fade-in .24s ease-out; }
 .weekdays { display: grid; grid-template-columns: repeat(7, 1fr); gap: 4px; }
 .weekday { min-height: 44px; padding: 0; background: var(--taken); color: var(--text); font-size: .85rem; border-radius: 8px; }
 .weekday[aria-pressed="true"] { background: var(--accent); color: var(--panel); font-weight: 600; }
+.weekdays.times { grid-template-columns: repeat(5, 1fr); }
+.weekdays.times .weekday { font-size: .8rem; }
 #toast {
   position: fixed; left: 16px; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 10;
   background: var(--text); color: var(--bg); padding: 12px 16px; border-radius: 12px; text-align: center;
