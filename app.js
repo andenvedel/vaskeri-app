@@ -51,6 +51,8 @@ const DEFAULT_SETTINGS = {
   WASH_PAUSE_DAYS: '10',
   NOTIFY_MACHINE_DONE: 'false',
   NOTIFY_MACHINE_ALMOST_DONE_MINUTES: '0',
+  NOTIFY_MACHINE_DONE_VIBRATE: 'true',
+  NOTIFY_MACHINE_ALMOST_DONE_VIBRATE: 'true',
   NOTIFY_BOOKING_REMINDER_MINUTES: '0',
   AUTOBOOK_ENABLED: 'false',
   AUTOBOOK_MAX_DAYS_AHEAD: '7',
@@ -59,6 +61,7 @@ const DEFAULT_SETTINGS = {
   AUTOBOOK_LATEST_START: '',
   AUTOBOOK_KEEP_FREE: '1',
   AUTOBOOK_PREFERRED_STARTS: '',
+  AUTOBOOK_SLOTS: '',
   PREBOOK_RULE_ENABLED: 'false',
   PREBOOK_RULE_MAX_DAYS_AHEAD: '14',
   PREBOOK_RULE_WEEKDAYS: ALL_WEEKDAYS,
@@ -1253,30 +1256,68 @@ function weekdayField(draft, key, text) {
   return group;
 }
 
-// Tider valgt i den rækkefølge, du foretrækker dem ("15:00,12:30"). Tallet på knappen er pladsen.
-function preferenceField(draft, key, text) {
-  const times = el('div', 'weekdays times');
-  const chosen = () => draft[key].split(',').filter(Boolean);
-  const draw = () => times.replaceChildren(...SLOT_STARTS.map((start) => {
-    const rank = chosen().indexOf(start);
-    const button = el('button', 'weekday', rank < 0 ? start : `${rank + 1}. ${start}`);
-    button.type = 'button';
-    button.setAttribute('aria-pressed', String(rank >= 0));
-    button.addEventListener('click', () => {
-      draft[key] = (rank >= 0 ? chosen().filter((s) => s !== start) : [...chosen(), start]).join(',');
-      draw();
-    });
-    return button;
-  }));
-  draw();
-  const group = el('div', 'group');
-  group.setAttribute('role', 'group');
-  group.setAttribute('aria-label', text);
-  group.append(el('span', 'muted', text), times);
-  return group;
+// AUTOBOOK_SLOTS: tider pr. ugedag, bedste først: "tor=15:00,12:30;lør=10:00".
+function parseSlots(text) {
+  const days = new Map();
+  for (const part of (text || '').split(';')) {
+    const [name, times = ''] = part.split('=');
+    const starts = times.split(',').map((t) => t.trim()).filter(Boolean);
+    if (SETTING_WEEKDAYS.includes(name?.trim()) && starts.length) days.set(name.trim(), starts);
+  }
+  return days;
 }
 
-const preferenceSummary = (value) => (value ? value.replaceAll(',', ' › ') : 'ingen, tidligste tid');
+const formatSlots = (days) => SETTING_WEEKDAYS.filter((d) => days.get(d)?.length)
+  .map((d) => `${d}=${days.get(d).join(',')}`).join(';');
+
+// Før tider pr. dag: ugedage + tidligste/seneste start + én fælles rækkefølge. Bruges til at
+// udfylde den nye vælger første gang, så intet ændrer sig, før du selv ændrer det.
+function slotsFromOld(draft) {
+  const earliest = draft.AUTOBOOK_EARLIEST_START || '00:00';
+  const latest = draft.AUTOBOOK_LATEST_START || '23:59';
+  const preferred = (draft.AUTOBOOK_PREFERRED_STARTS || '').split(',').filter(Boolean);
+  const inWindow = SLOT_STARTS.filter((t) => t >= earliest && t <= latest);
+  const ordered = [...preferred.filter((t) => inWindow.includes(t)), ...inWindow.filter((t) => !preferred.includes(t))];
+  const days = new Map();
+  for (const day of (draft.AUTOBOOK_WEEKDAYS || '').split(',').filter(Boolean)) days.set(day, ordered);
+  return formatSlots(days);
+}
+
+function slotsSummary(text) {
+  const days = parseSlots(text);
+  return days.size ? [...days].map(([day, starts]) => `${day} ${starts.join(' › ')}`).join(' · ') : 'ingen tider';
+}
+
+// En række pr. ugedag. Tryk på tiderne i den rækkefølge, du foretrækker dem: tallet er pladsen.
+function dayTimesField(draft, key) {
+  const days = parseSlots(draft[key]);
+  const box = el('div', 'day-times');
+  const draw = () => box.replaceChildren(...SETTING_WEEKDAYS.map((day) => {
+    const row = el('div', 'day-times-row');
+    row.setAttribute('role', 'group');
+    row.setAttribute('aria-label', day);
+    row.append(el('span', 'day-times-name', day));
+    const chosen = days.get(day) || [];
+    for (const start of SLOT_STARTS) {
+      const rank = chosen.indexOf(start);
+      const button = el('button', 'weekday', rank < 0 ? start : `${rank + 1}. ${start}`);
+      button.type = 'button';
+      button.setAttribute('aria-pressed', String(rank >= 0));
+      button.setAttribute('aria-label', rank < 0 ? `${day} ${start}` : `${day} ${start}, nummer ${rank + 1}`);
+      button.addEventListener('click', () => {
+        const next = rank >= 0 ? chosen.filter((t) => t !== start) : [...chosen, start];
+        if (next.length) days.set(day, next);
+        else days.delete(day);
+        draft[key] = formatSlots(days);
+        draw();
+      });
+      row.append(button);
+    }
+    return row;
+  }));
+  draw();
+  return box;
+}
 
 // En sektion der viser sine værdier på én linje og foldes ud ved tryk.
 function section(title, summarize, fields, open = false) {
@@ -1321,10 +1362,10 @@ function settingsProblem(draft) {
   return null;
 }
 
-async function saveSettings(draft, button, message) {
+async function saveSettings(draft, button, message, check) {
   const inputs = [...$('sheetBody').querySelectorAll('input')];
   if (!inputs.every((input) => input.reportValidity())) return;
-  message.textContent = settingsProblem(draft) || '';
+  message.textContent = settingsProblem(draft) || check?.(draft) || '';
   if (message.textContent) return;
   button.disabled = true;
   const sent = await postCommand(`settings ${JSON.stringify(draft)}`);
@@ -1338,10 +1379,10 @@ async function saveSettings(draft, button, message) {
   $('sheet').close();
 }
 
-function settingsSheet(title, intro, draft, fields, extra = []) {
+function settingsSheet(title, intro, draft, fields, extra = [], check = null) {
   const message = el('p', 'error');
   message.setAttribute('role', 'alert');
-  const saveButton = action('Gem', 'primary', () => saveSettings(draft, saveButton, message));
+  const saveButton = action('Gem', 'primary', () => saveSettings(draft, saveButton, message, check));
   sheet(
     el('h2', '', title), ...(intro ? [el('p', 'muted', intro)] : []), ...fields, message,
     saveButton, ...extra, action('Tilbage', 'secondary', openMenu),
@@ -1376,15 +1417,18 @@ function openNotifications() {
       numberField(draft, 'NOTIFY_NIGHT_DAYS', 'Væk mig kun for tider inden for (dage)', 0, 30),
     ]),
     section('Min vask', () => [
-      draft.NOTIFY_MACHINE_DONE === 'true' ? 'færdig' : '',
-      draft.NOTIFY_MACHINE_ALMOST_DONE_MINUTES !== '0' ? `næsten færdig (${draft.NOTIFY_MACHINE_ALMOST_DONE_MINUTES} min)` : '',
+      draft.NOTIFY_MACHINE_DONE === 'true' ? `færdig${draft.NOTIFY_MACHINE_DONE_VIBRATE === 'true' ? '' : ' (stille)'}` : '',
+      draft.NOTIFY_MACHINE_ALMOST_DONE_MINUTES !== '0'
+        ? `${draft.NOTIFY_MACHINE_ALMOST_DONE_MINUTES} min før${draft.NOTIFY_MACHINE_ALMOST_DONE_VIBRATE === 'true' ? '' : ' (stille)'}` : '',
       draft.NOTIFY_BOOKING_REMINDER_MINUTES !== '0' ? `påmindelse ${minutesText(draft.NOTIFY_BOOKING_REMINDER_MINUTES)}` : '',
     ].filter(Boolean).join(' · ') || 'Ingen beskeder', [
     toggleField(draft, 'NOTIFY_MACHINE_DONE', 'Besked når min maskine er færdig'),
-    selectField(draft, 'NOTIFY_MACHINE_ALMOST_DONE_MINUTES', 'Besked med vibration før min maskine er færdig', [
+    toggleField(draft, 'NOTIFY_MACHINE_DONE_VIBRATE', 'Vibrér når den er færdig'),
+    selectField(draft, 'NOTIFY_MACHINE_ALMOST_DONE_MINUTES', 'Besked før min maskine er færdig', [
       ['0', 'Aldrig'], ['1', '1 minut før'], ['2', '2 minutter før'], ['3', '3 minutter før'],
       ['5', '5 minutter før'], ['10', '10 minutter før'],
     ]),
+    toggleField(draft, 'NOTIFY_MACHINE_ALMOST_DONE_VIBRATE', 'Vibrér før den er færdig'),
     selectField(draft, 'NOTIFY_BOOKING_REMINDER_MINUTES', 'Påmind mig før min tid', [
       ['0', 'Aldrig'], ['15', '15 minutter før'], ['30', '30 minutter før'],
       ['60', '1 time før'], ['120', '2 timer før'], ['1440', '1 dag før'],
@@ -1395,22 +1439,22 @@ function openNotifications() {
 
 function openAutobook() {
   const draft = settings();
+  if (!draft.AUTOBOOK_SLOTS) draft.AUTOBOOK_SLOTS = slotsFromOld(draft);
   settingsSheet('Autobooking', 'Booker selv ledige tider, der passer, og giver besked bagefter. Højst én tid pr. tjek. Tider du selv sletter, bookes ikke igen.', draft, [
     toggleField(draft, 'AUTOBOOK_ENABLED', 'Book afbud automatisk'),
-    section('Hvilke tider', () => windowSummary(draft, 'AUTOBOOK'), [
+    section('Hvilke tider', () => slotsSummary(draft.AUTOBOOK_SLOTS), [
+      el('p', 'muted', 'Vælg tiderne for hver dag i den rækkefølge, du foretrækker dem. Er flere ledige samme dag, bookes den med det laveste tal. En booket tid flyttes aldrig bagefter.'),
+      dayTimesField(draft, 'AUTOBOOK_SLOTS'),
+    ], true),
+    section('Hvor langt frem', () => `op til ${draft.AUTOBOOK_MAX_DAYS_AHEAD} dage`, [
       numberField(draft, 'AUTOBOOK_MAX_DAYS_AHEAD', 'Op til så mange dage frem', 1, 30),
-      weekdayField(draft, 'AUTOBOOK_WEEKDAYS', 'Ugedage'),
-      selectField(draft, 'AUTOBOOK_EARLIEST_START', 'Tidligste start', startOptions('Alle tider')),
-      selectField(draft, 'AUTOBOOK_LATEST_START', 'Seneste start', startOptions('Alle tider')),
-    ]),
-    section('Foretrukne tider', () => preferenceSummary(draft.AUTOBOOK_PREFERRED_STARTS), [
-      el('p', 'muted', 'Er flere tider ledige samme dag, bookes den du foretrækker. Tryk på tiderne i den rækkefølge, du vil have dem. En booket tid flyttes aldrig bagefter.'),
-      preferenceField(draft, 'AUTOBOOK_PREFERRED_STARTS', 'Bedste tid først'),
     ]),
     section('Til dig selv', () => `beholder ${draft.AUTOBOOK_KEEP_FREE} booking(er)`, [
       numberField(draft, 'AUTOBOOK_KEEP_FREE', 'Lad så mange bookinger stå til mig selv', 0, 10),
     ]),
-  ], [action('Nulstil autobooking', 'secondary', confirmAutobookReset)]);
+  ], [action('Nulstil autobooking', 'secondary', confirmAutobookReset)],
+  // Tom liste ville få overvågningen til at falde tilbage på de gamle ugedage og tidsrum.
+  (d) => (d.AUTOBOOK_ENABLED === 'true' && !d.AUTOBOOK_SLOTS ? 'Vælg mindst én tid, eller slå autobooking fra.' : null));
 }
 
 function openPrebookMenu() {
@@ -1502,6 +1546,9 @@ function timeAgo(ms) {
 }
 
 function windowSummary(server, prefix) {
+  if (prefix === 'AUTOBOOK' && server.AUTOBOOK_SLOTS) {
+    return `${slotsSummary(server.AUTOBOOK_SLOTS)} · op til ${server.AUTOBOOK_MAX_DAYS_AHEAD} dage frem`;
+  }
   const weekdays = server[`${prefix}_WEEKDAYS`];
   const days = !weekdays || weekdays === ALL_WEEKDAYS ? 'alle dage' : weekdays.replaceAll(',', ', ');
   const earliest = server[`${prefix}_EARLIEST_START`];

@@ -290,3 +290,9 @@ details.section .fields { display: grid; gap: 10px; padding: 4px 14px 14px; }
 .health-line::before { content: ''; width: 10px; height: 10px; border-radius: 50%; background: var(--free); flex: none; }
 .health-line.bad { background: color-mix(in srgb, var(--error) 14%, var(--panel)); }
 .health-line.bad::before { background: var(--error); }
+
+/* Autobooking: én række pr. ugedag med tiderne i foretrukken rækkefølge. */
+.day-times { display: grid; gap: 4px; }
+.day-times-row { display: grid; grid-template-columns: 34px repeat(5, 1fr); gap: 4px; align-items: center; }
+.day-times-name { font-size: .85rem; color: var(--muted); }
+.day-times .weekday { font-size: .75rem; min-height: 40px; }
