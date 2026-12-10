@@ -1,5 +1,5 @@
 // Gemmer kun selve appen. API-kald og ntfy går udenom, så login og tider aldrig caches.
-const CACHE = 'vasketider-v3';
+const CACHE = 'vasketider-v4';
 // Kodeordet til tjekket, lagt her af appen, så knapperne i notifikationer kan sende kommandoer.
 const CONFIG_CACHE = 'vasketider-config';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'badge-96.png'];
@@ -76,6 +76,8 @@ self.addEventListener('push', (event) => {
     badge: BADGE,
     tag: data.tag || undefined,
     silent: Boolean(data.silent),
+    // Android bruger ellers kun kanalens standard. Lydløse beskeder vibrerer ikke.
+    vibrate: data.silent ? undefined : [300, 150, 300, 150, 300],
     timestamp: data.time || Date.now(),
     data: { url: data.url || './', actions },
     actions: actions.map((a, i) => ({ action: String(i), title: a.title })),
