@@ -1,5 +1,13 @@
 'use strict';
 
+// Den gamle adresse (GitHub Pages) sender videre til appen på vores server. Den gamle app gemte
+// e-vaskeri-login på telefonen; det slettes her, før der sendes videre.
+if (location.hostname.endsWith('github.io')) {
+  try { localStorage.clear(); } catch { /* intet at slette */ }
+  location.replace(`https://vasketid.duckdns.org/${location.hash}`);
+  throw new Error('Flyttet til https://vasketid.duckdns.org');
+}
+
 const NTFY = 'https://ntfy.sh';
 // Vores egen server (push_api.py) er appens eneste indgang: kalender, booking, maskiner, styring, status
 // og push. Telefonen kender hverken e-vaskeri-login eller tokens. Kodeordet er appens login; det kan også
@@ -292,7 +300,9 @@ function prebookTile(key) {
     el('strong', 'tile-day', dayText(date)),
     el('span', 'tile-time', slot?.end ? `${start}–${slot.end}` : start),
     // "Venter" står allerede i mærkaten; ellers står der, hvad der gives op for tiden.
-    el('span', 'tile-where', swapChoice(key) === 'wait' ? (open ? 'ledig nu' : 'optaget nu') : swapShort(swapChoice(key))),
+    // Står et andet vaskeri fremme, kendes tidens tilstand ikke; så vises hvor tiden er.
+    el('span', 'tile-where', swapChoice(key) !== 'wait' ? swapShort(swapChoice(key))
+      : slot ? (open ? 'ledig nu' : 'optaget nu') : (homePlace() || 'venter')),
   );
   tile.setAttribute('aria-label', `Forhåndsbooking ${dayText(date)} ${start}, ${prebookDetail(key)}`);
   tile.addEventListener('click', () => openPrebook(key));
@@ -1896,7 +1906,11 @@ $('refresh').addEventListener('click', refresh);
 $('menu').addEventListener('click', openMenu);
 $('pauseChip').addEventListener('click', openPause);
 $('health')?.addEventListener('click', openStatus);
-$('laundry').addEventListener('change', (event) => switchLaundry(Number(event.target.value)));
+$('laundry').addEventListener('change', (event) => {
+  // Ellers bliver valglisten stående med fokusrammen om sig efter skiftet.
+  event.target.blur();
+  switchLaundry(Number(event.target.value));
+});
 $('more').addEventListener('click', () => { daysShown += 30; refresh(); });
 $('sheet').addEventListener('click', (event) => { if (event.target === $('sheet')) $('sheet').close(); });
 window.addEventListener('hashchange', flashHash);
@@ -1950,7 +1964,8 @@ window.addEventListener('scroll', () => {
 if ('ResizeObserver' in window) {
   new ResizeObserver(([entry]) => {
     document.documentElement.style.setProperty('--bar-h', `${Math.round(entry.target.getBoundingClientRect().height)}px`);
-  }).observe(document.querySelector('.bar'));
+  // border-box: toplinjen skrumper med padding, og den tæller ikke med i den almindelige måling.
+  }).observe(document.querySelector('.bar'), { box: 'border-box' });
 }
 
 setInterval(tickLive, LIVE_TICK_MS);

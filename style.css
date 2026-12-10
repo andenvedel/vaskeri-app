@@ -89,6 +89,7 @@ input {
   font: inherit; font-size: 1.15rem; font-weight: 750; letter-spacing: -.01em; color: var(--text); background: none;
   border: 0; padding: 4px 0; min-height: 36px; max-width: 100%;
 }
+#laundry:focus:not(:focus-visible) { outline: none; }
 #laundry option { color: #17201c; background: #ffffff; font-weight: 400; }
 .chip {
   width: calc(100% - 24px); margin: 10px 12px 0; min-height: 40px; background: var(--panel); color: var(--text);
