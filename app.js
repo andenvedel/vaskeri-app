@@ -220,18 +220,6 @@ const bookingAt = (date, start) => bookings.find((booking) => (
   booking.place === view.place && booking.date === date && booking.start === start
 ));
 
-function bookingRow(booking) {
-  const active = isActive(booking);
-  const row = el('button', active ? 'booking active' : 'booking');
-  const when = dayText(booking.date);
-  const where = booking.place === view.place ? booking.machines : `${booking.place} · ${booking.machines}`;
-  row.append(el('strong', '', when), el('span', '', `${booking.start}–${booking.end}`), el('span', 'where', where));
-  if (active) row.append(el('span', 'badge', 'I gang'));
-  else if (isAutobooked(booking.place, booking.date, booking.start)) row.append(el('span', 'badge auto', 'Auto'));
-  row.addEventListener('click', () => openBooking(booking));
-  return row;
-}
-
 // Tiden bag en forhåndsbooking, som kalenderen viser den lige nu. Kun hjemmevaskeriet,
 // og kun hvis dagen er hentet.
 function prebookSlot(key) {
@@ -249,21 +237,6 @@ const PREBOOK_STATUS_LONG = {
 function prebookDetail(key) {
   const status = PREBOOK_STATUS[prebookSlot(key)?.kind];
   return status ? `${status} · ${swapShort(swapChoice(key))}` : swapShort(swapChoice(key));
-}
-
-function prebookRow(key) {
-  const date = key.slice(0, 10);
-  const start = key.slice(11);
-  const slot = prebookSlot(key);
-  const open = slot?.kind === 'free' || slot?.kind === 'max';
-  const row = el('button', 'booking pre');
-  row.append(
-    el('strong', '', dayText(date)),
-    el('span', '', slot?.end ? `${start}–${slot.end}` : start), el('span', 'where', prebookDetail(key)),
-    el('span', open ? 'badge open' : 'badge', open ? 'Ledig nu' : 'Venter'),
-  );
-  row.addEventListener('click', () => openPrebook(key));
-  return row;
 }
 
 // Over et døgn tælles kalenderdage, så det passer med "i morgen" lige under (38 timer er ikke "2 dage").
@@ -287,41 +260,71 @@ function nextBooking() {
   return bookings.find((b) => `${b.date} ${b.end}` > `${isoDate(now)} ${clock(now.getHours() * 60 + now.getMinutes())}`);
 }
 
-function renderNext() {
-  const box = $('nextBooking');
-  if (!box) return;
-  const next = nextBooking();
-  box.hidden = !next;
-  if (!next) return;
-  const startsAt = new Date(`${next.date}T${next.start}:00`);
-  const minutes = Math.ceil((startsAt - new Date()) / 60000);
-  const where = next.place === view.place ? next.machines : `${next.place} · ${next.machines}`;
-  const when = minutes <= 0 ? `I gang, slutter ${next.end}` : `${dayText(next.date)} ${next.start}–${next.end}`;
-  const auto = isAutobooked(next.place, next.date, next.start) ? ' · autobooket' : '';
-  box.classList.toggle('active', minutes <= 0);
-  box.replaceChildren(
-    el('span', 'label', minutes <= 0 ? 'Din tid er i gang' : `Din næste tid · ${untilText(minutes, next.date)}`),
-    el('strong', '', when), el('span', 'where', `${where}${auto}`),
+// Mine tider: bookinger og forhåndsbookinger som små kort i én vandret række, der kan swipes.
+// Rækken er lige høj uanset hvor mange tider der er; den næste tid er det første, fremhævede kort.
+function bookingTile(booking, next) {
+  const active = isActive(booking);
+  const auto = isAutobooked(booking.place, booking.date, booking.start);
+  const tile = el('button', `tile${next ? ' next' : ''}${active ? ' active' : ''}${auto ? ' auto' : ''}`);
+  const minutes = Math.ceil((new Date(`${booking.date}T${booking.start}:00`) - new Date()) / 60000);
+  const where = booking.place === view.place ? booking.machines : `${booking.place} · ${booking.machines}`;
+  let tag = auto ? 'Auto' : 'Booket';
+  if (next) tag = minutes <= 0 ? `I gang · slutter ${booking.end}` : untilText(minutes, booking.date);
+  tile.append(
+    el('span', 'tile-tag', tag),
+    el('strong', 'tile-day', dayText(booking.date)),
+    el('span', 'tile-time', `${booking.start}–${booking.end}`),
+    el('span', 'tile-where', where),
   );
-  box.onclick = () => openBooking(next);
+  tile.setAttribute('aria-label', `${active ? 'I gang' : 'Booket'} ${dayText(booking.date)} ${booking.start}–${booking.end}, ${where}${auto ? ', autobooket' : ''}`);
+  tile.addEventListener('click', () => openBooking(booking));
+  return tile;
+}
+
+function prebookTile(key) {
+  const date = key.slice(0, 10);
+  const start = key.slice(11);
+  const slot = prebookSlot(key);
+  const open = slot?.kind === 'free' || slot?.kind === 'max';
+  const tile = el('button', `tile pre${open ? ' open' : ''}`);
+  tile.append(
+    el('span', 'tile-tag', open ? 'Ledig nu' : 'Venter'),
+    el('strong', 'tile-day', dayText(date)),
+    el('span', 'tile-time', slot?.end ? `${start}–${slot.end}` : start),
+    // "Venter" står allerede i mærkaten; ellers står der, hvad der gives op for tiden.
+    el('span', 'tile-where', swapChoice(key) === 'wait' ? (open ? 'ledig nu' : 'optaget nu') : swapShort(swapChoice(key))),
+  );
+  tile.setAttribute('aria-label', `Forhåndsbooking ${dayText(date)} ${start}, ${prebookDetail(key)}`);
+  tile.addEventListener('click', () => openPrebook(key));
+  return tile;
+}
+
+// Kaldes også hvert halve minut, så nedtællingen på det første kort passer.
+function renderNext() {
+  renderBookings();
 }
 
 function renderBookings() {
   const box = $('bookings');
-  // En gemt index.html fra før bookinglisten kan møde en nyere app.js.
   if (!box) return;
-  // Den næste tid står allerede i kortet øverst.
-  const next = $('nextBooking') ? nextBooking() : null;
-  const rest = bookings.filter((booking) => booking !== next);
+  // En gemt index.html fra før kortene kan stadig have det gamle "næste tid"-felt.
+  if ($('nextBooking')) $('nextBooking').hidden = true;
+  const next = nextBooking();
+  const now = new Date();
+  const nowKey = `${isoDate(now)} ${clock(now.getHours() * 60 + now.getMinutes())}`;
+  const upcoming = bookings.filter((booking) => `${booking.date} ${booking.end}` > nowKey);
   const waiting = prebooks();
-  box.hidden = !rest.length && !waiting.length;
-  box.querySelector('h2').textContent = next ? 'Senere' : 'Mine bookinger';
-  // Bookinger og forhåndsbookinger i én liste efter tid.
-  const rows = [
-    ...rest.map((booking) => [`${booking.date} ${booking.start}`, bookingRow(booking)]),
-    ...waiting.map((key) => [key, prebookRow(key)]),
+  box.hidden = !upcoming.length && !waiting.length;
+  const count = box.querySelector('.count');
+  if (count) count.textContent = upcoming.length + waiting.length;
+  const tiles = [
+    ...upcoming.map((booking) => [`${booking.date} ${booking.start}`, bookingTile(booking, booking === next)]),
+    ...waiting.map((key) => [key, prebookTile(key)]),
   ].sort(([a], [b]) => a.localeCompare(b));
-  $('bookingList').replaceChildren(...rows.map(([, row]) => row));
+  const list = $('bookingList');
+  const scroll = list.scrollLeft;
+  list.replaceChildren(...tiles.map(([, tile]) => tile));
+  list.scrollLeft = scroll;
 }
 
 function openBooking(booking) {
@@ -737,15 +740,19 @@ function renderStatus() {
 }
 
 function render() {
-  const calendar = $('calendar');
-  calendar.replaceChildren();
+  // Bygges uden for siden og sættes ind på én gang: en tom kalender et øjeblik ville gøre siden kort,
+  // og så hopper telefonen op til toppen.
+  const calendar = document.createDocumentFragment();
   renderLaundries();
   renderPause();
   renderNext();
   renderBookings();
   renderHealth();
   renderLive();
-  if (!view.days.length) return;
+  if (!view.days.length) {
+    $('calendar').replaceChildren();
+    return;
+  }
   renderStatus();
 
   const legend = el('div', 'legend');
@@ -783,6 +790,7 @@ function render() {
     }
     calendar.append(row);
   }
+  $('calendar').replaceChildren(calendar);
   renderLegend(legend);
   flashHash();
 }
@@ -1916,6 +1924,34 @@ document.addEventListener('touchend', () => {
   $('refresh').classList.remove('armed');
   if (armed) refresh();
 });
+
+// Flere dage hentes af sig selv, når man ruller ned til bunden. Knappen bliver stående som reserve.
+if ('IntersectionObserver' in window && $('moreSentinel')) {
+  new IntersectionObserver((entries) => {
+    if (!entries.some((entry) => entry.isIntersecting)) return;
+    if (loading || $('app').hidden || !view.days.length || daysShown >= 120) return;
+    daysShown += 30;
+    refresh();
+  }, { rootMargin: '400px 0px' }).observe($('moreSentinel'));
+}
+
+// Toplinjen bliver smallere og får skygge, når man har rullet.
+let scrolledTicking = false;
+window.addEventListener('scroll', () => {
+  if (scrolledTicking) return;
+  scrolledTicking = true;
+  requestAnimationFrame(() => {
+    document.body.classList.toggle('scrolled', window.scrollY > 8);
+    scrolledTicking = false;
+  });
+}, { passive: true });
+
+// Tidernes overskrift klæber lige under toplinjen, der selv klæber øverst og skifter højde.
+if ('ResizeObserver' in window) {
+  new ResizeObserver(([entry]) => {
+    document.documentElement.style.setProperty('--bar-h', `${Math.round(entry.target.getBoundingClientRect().height)}px`);
+  }).observe(document.querySelector('.bar'));
+}
 
 setInterval(tickLive, LIVE_TICK_MS);
 setInterval(() => { if (!document.hidden && !$('app').hidden) renderNext(); }, 30 * 1000);

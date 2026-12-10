@@ -36,10 +36,9 @@
     <button id="menu" class="ghost icon" aria-label="Indstillinger"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16"/></svg></button>
   </header>
   <button id="pauseChip" class="chip on" hidden></button>
-  <button id="nextBooking" class="next" hidden></button>
-  <section id="bookings" aria-label="Mine bookinger" hidden>
-    <h2>Mine bookinger</h2>
-    <div id="bookingList"></div>
+  <section id="bookings" aria-label="Mine tider" hidden>
+    <h2>Mine tider <span class="count"></span></h2>
+    <div id="bookingList" class="strip"></div>
   </section>
   <section id="live" aria-label="Maskiner" hidden>
     <div id="liveUnits"></div>
@@ -48,6 +47,7 @@
   </section>
   <div id="calendar" aria-live="polite"></div>
   <button id="more" class="secondary wide">Vis 30 dage mere</button>
+  <div id="moreSentinel" aria-hidden="true"></div>
 </main>
 
 <dialog id="sheet"><div id="sheetBody"></div></dialog>

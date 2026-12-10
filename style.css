@@ -1,12 +1,16 @@
 :root {
   color-scheme: light dark;
-  --bg: #f6f7f6; --panel: #ffffff; --text: #17201c; --muted: #5d6a64; --line: #dfe4e1;
+  --bg: #f2f4f3; --panel: #ffffff; --text: #17201c; --muted: #5d6a64; --line: #dfe4e1;
   --free: #1f8a63; --free-text: #ffffff; --mine: #2457c5; --mine-text: #ffffff;
   --taken: #e6eae8; --taken-text: #7b8782; --accent: #14614a; --error: #b3261e; --busy: #b4610f;
   /* Grøn = ledig, blå = din. Den bløde udgave er "næsten": ledig uden booking, eller autobooket. */
   --free-soft: color-mix(in srgb, var(--free) 15%, var(--panel)); --free-soft-text: #17684a;
   --mine-soft: color-mix(in srgb, var(--mine) 15%, var(--panel)); --mine-soft-text: #1d47a3;
   --slot-taken: #e9ecea;
+  --shadow: 0 1px 2px rgb(16 24 20 / .05), 0 4px 14px rgb(16 24 20 / .06);
+  --shadow-lift: 0 2px 4px rgb(16 24 20 / .06), 0 10px 28px rgb(16 24 20 / .12);
+  --bar-bg: rgb(255 255 255 / .9);
+  --radius: 16px;
 }
 @media (prefers-color-scheme: dark) {
   :root {
@@ -16,6 +20,9 @@
     --free-soft: color-mix(in srgb, var(--free) 22%, var(--panel)); --free-soft-text: #8fe0bf;
     --mine-soft: color-mix(in srgb, var(--mine) 22%, var(--panel)); --mine-soft-text: #b5cbff;
     --slot-taken: #202825;
+    --shadow: 0 1px 2px rgb(0 0 0 / .3), 0 4px 14px rgb(0 0 0 / .25);
+    --shadow-lift: 0 2px 4px rgb(0 0 0 / .35), 0 10px 28px rgb(0 0 0 / .4);
+    --bar-bg: rgb(26 33 30 / .9);
   }
 }
 * { box-sizing: border-box; }
@@ -43,7 +50,7 @@ button:active:not(:disabled) { transform: scale(.97); filter: brightness(.94); }
 .menu-row:active:not(:disabled), details.section summary:active { transform: none; background: color-mix(in srgb, var(--text) 6%, transparent); }
 #sheetBody h2:focus { outline: none; }
 :focus-visible { outline: 3px solid var(--accent); outline-offset: 2px; }
-.primary { background: var(--accent); color: var(--panel); font-weight: 600; width: 100%; }
+.primary { background: linear-gradient(135deg, color-mix(in srgb, var(--accent) 82%, #3fd29b), var(--accent)); box-shadow: 0 4px 14px color-mix(in srgb, var(--accent) 30%, transparent); color: var(--panel); font-weight: 600; width: 100%; }
 .secondary, .button { background: var(--taken); color: var(--text); width: 100%; }
 .danger { background: var(--error); color: var(--panel); font-weight: 600; width: 100%; }
 .ghost { background: none; color: var(--text); font-size: 1.4rem; width: 48px; padding: 0; }
@@ -68,29 +75,25 @@ input {
 }
 
 .bar {
-  display: flex; align-items: center; gap: 4px; padding: 10px 6px 10px 14px;
-  background: var(--panel); border-bottom: 1px solid var(--line);
+  position: sticky; top: 0; z-index: 5; display: flex; align-items: center; gap: 4px; padding: 10px 6px 10px 14px;
+  padding-top: calc(10px + env(safe-area-inset-top)); margin-top: calc(-1 * env(safe-area-inset-top));
+  background: var(--bar-bg); -webkit-backdrop-filter: saturate(1.6) blur(16px); backdrop-filter: saturate(1.6) blur(16px);
+  border-bottom: 1px solid transparent; transition: padding .2s ease, box-shadow .2s ease, border-color .2s ease;
 }
+/* Når man har rullet: smallere linje med skygge, og saldoen gemmes væk. */
+.scrolled .bar { padding-block: 4px; padding-top: calc(4px + env(safe-area-inset-top)); border-color: var(--line); box-shadow: 0 6px 20px rgb(0 0 0 / .06); }
+.bar #status { transition: opacity .2s ease, max-height .2s ease; max-height: 1.4em; overflow: hidden; }
+.scrolled .bar #status { opacity: 0; max-height: 0; }
 .bar > div { flex: 1; min-width: 0; }
 #laundry {
-  font: inherit; font-size: 1.1rem; font-weight: 700; color: var(--text); background: none;
+  font: inherit; font-size: 1.15rem; font-weight: 750; letter-spacing: -.01em; color: var(--text); background: none;
   border: 0; padding: 4px 0; min-height: 36px; max-width: 100%;
 }
 #laundry option { color: #17201c; background: #ffffff; font-weight: 400; }
 .chip {
   width: calc(100% - 24px); margin: 10px 12px 0; min-height: 40px; background: var(--panel); color: var(--text);
-  border: 1px solid var(--line); font-size: .88rem;
+  border: 1px solid var(--line); border-radius: 999px; font-size: .88rem; box-shadow: var(--shadow);
 }
-.next {
-  display: grid; gap: 2px; justify-items: start; justify-content: stretch; text-align: left; width: calc(100% - 24px); margin: 10px 12px 0;
-  padding: 12px 16px; background: var(--panel); color: var(--text);
-  border: 1px solid var(--line); border-left: 5px solid var(--mine); border-radius: 14px;
-}
-.next .label { font-size: .78rem; font-weight: 600; color: var(--mine); text-transform: uppercase; letter-spacing: .03em; }
-.next strong { font-size: 1.2rem; font-variant-numeric: tabular-nums; }
-.next .where { font-size: .85rem; color: var(--muted); }
-.next.active { background: var(--mine); border-color: var(--mine); color: var(--mine-text); }
-.next.active .label, .next.active .where { color: inherit; }
 .chip.on {
   background: color-mix(in srgb, var(--busy) 14%, var(--panel)); border-color: color-mix(in srgb, var(--busy) 45%, var(--line));
   color: var(--text); font-weight: 600;
@@ -102,13 +105,14 @@ input {
 .machine.reserved, .machine.wait, .machine.other, .machine.closed, .machine.offline, .machine.unknown { --state: var(--taken-text); }
 .machine.wait.to-mine { --state: var(--free); }
 .machine.yours { --state: var(--free); }
-.machine.mine { border-color: var(--mine); border-top-color: var(--state); box-shadow: 0 0 0 1px var(--mine); }
+.machine.mine { border-color: var(--mine); box-shadow: 0 0 0 1.5px var(--mine), var(--shadow); }
 #live { padding: 10px 12px 0; }
-#liveUnits { display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 6px; }
+#liveUnits { display: grid; grid-template-columns: repeat(auto-fit, minmax(56px, 1fr)); gap: 8px; }
 #liveUpdated { font-size: .72rem; text-align: right; margin-top: 4px; }
 .machine {
-  display: grid; justify-items: center; gap: 4px; padding: 8px 2px 5px; background: var(--panel);
-  border: 1px solid var(--line); border-top: 4px solid var(--state); border-radius: 8px;
+  display: grid; justify-items: center; gap: 4px; padding: 9px 2px 6px; background: var(--panel);
+  border: 1px solid color-mix(in srgb, var(--line) 60%, transparent); border-radius: 14px; box-shadow: var(--shadow);
+  background-image: linear-gradient(to bottom, color-mix(in srgb, var(--state) 12%, transparent), transparent 45%);
 }
 .door {
   display: flex; align-items: baseline; justify-content: center; width: 50px; height: 50px; padding-top: 13px;
@@ -129,46 +133,73 @@ input {
 #liveDetails:not(:empty) { display: grid; gap: 2px; margin-top: 6px; }
 .detail { font-size: .8rem; }
 
-#bookings { padding: 12px 12px 0; }
-#bookings h2 { font-size: .8rem; font-weight: 600; color: var(--muted); margin: 0 0 6px; }
-#bookingList { display: grid; gap: 4px; }
-.booking {
-  display: flex; gap: 8px; align-items: center; justify-content: flex-start; width: 100%; min-height: 44px;
-  padding: 0 12px; background: var(--panel); color: var(--text); border: 1px solid var(--line);
-  border-radius: 10px; font-size: .9rem; font-variant-numeric: tabular-nums; text-align: left;
+#bookings { padding: 14px 0 0; }
+#bookings h2 { display: flex; align-items: center; gap: 6px; font-size: .8rem; font-weight: 650; color: var(--muted); margin: 0 14px 8px; }
+#bookings .count {
+  min-width: 18px; height: 18px; padding: 0 5px; border-radius: 9px; font-size: .7rem; line-height: 18px; text-align: center;
+  background: color-mix(in srgb, var(--mine) 14%, var(--panel)); color: var(--mine-soft-text);
 }
-.booking .where { flex: 1; min-width: 0; color: var(--muted); font-size: .8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.booking.active { background: var(--mine); color: var(--mine-text); border-color: var(--mine); }
-.booking.active .where { color: inherit; }
-.badge { font-size: .75rem; font-weight: 700; }
-.booking.pre { border-style: dashed; border-color: var(--mine); }
-.booking.pre .badge { color: var(--mine); }
-.booking.pre .badge.open { color: var(--free-soft-text); background: var(--free-soft); border-radius: 6px; padding: 2px 6px; }
-.badge.auto { font-weight: 600; color: var(--mine-soft-text); background: var(--mine-soft); border-radius: 6px; padding: 2px 6px; }
+/* Én vandret række kort, der kan swipes. Højden er den samme, uanset hvor mange tider der er. */
+.strip {
+  display: grid; grid-auto-flow: column; grid-auto-columns: max-content; gap: 8px; overflow-x: auto;
+  padding: 2px 12px 10px; scroll-padding-inline: 12px; scroll-snap-type: x mandatory; scrollbar-width: none;
+  overscroll-behavior-x: contain;
+}
+.strip::-webkit-scrollbar { display: none; }
+.tile {
+  display: grid; gap: 1px; align-content: start; justify-content: stretch; justify-items: start; text-align: left; scroll-snap-align: start;
+  width: 124px; min-height: 0; padding: 10px 12px; border-radius: var(--radius);
+  background: var(--panel); color: var(--text); border: 1px solid color-mix(in srgb, var(--line) 60%, transparent);
+  box-shadow: var(--shadow); font-variant-numeric: tabular-nums; animation: tile-in .35s cubic-bezier(.2, .8, .2, 1) both;
+}
+.tile:nth-child(2) { animation-delay: .04s; } .tile:nth-child(3) { animation-delay: .08s; } .tile:nth-child(n+4) { animation-delay: .12s; }
+@keyframes tile-in { from { opacity: 0; transform: translateX(14px); } }
+.tile-tag {
+  font-size: .68rem; font-weight: 700; letter-spacing: .02em; color: var(--muted); margin-bottom: 3px;
+  white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%;
+}
+.tile-day { font-size: .98rem; font-weight: 700; letter-spacing: -.01em; }
+.tile-time { font-size: .85rem; }
+.tile-where { font-size: .72rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
+.tile.auto .tile-tag { color: var(--mine-soft-text); }
+/* Den næste tid: bredere og blå, med nedtælling. */
+.tile.next {
+  width: 156px; border-color: transparent; color: #fff;
+  background: linear-gradient(140deg, color-mix(in srgb, var(--mine) 78%, #7b5cff), color-mix(in srgb, var(--mine) 92%, #000));
+  box-shadow: 0 6px 18px color-mix(in srgb, var(--mine) 35%, transparent);
+}
+.tile.next .tile-tag, .tile.next .tile-where { color: rgb(255 255 255 / .82); }
+.tile.next .tile-day { font-size: 1.1rem; }
+.tile.active { background: linear-gradient(140deg, color-mix(in srgb, var(--free) 85%, #9be15d), var(--free)); box-shadow: 0 6px 18px color-mix(in srgb, var(--free) 35%, transparent); }
+/* Forhåndsbooking: stiplet = venter. Grøn mærkat, når tiden er ledig lige nu. */
+.tile.pre { background: color-mix(in srgb, var(--panel) 55%, transparent); border: 1.5px dashed color-mix(in srgb, var(--mine) 60%, transparent); box-shadow: none; }
+.tile.pre .tile-tag { color: var(--mine-soft-text); }
+.tile.pre.open .tile-tag { color: var(--free-soft-text); background: var(--free-soft); border-radius: 6px; padding: 1px 6px; margin-left: -2px; }
+@media (prefers-reduced-motion: reduce) { .tile { animation: none; } }
 
 #calendar { padding: 0 12px; }
 .row { display: grid; grid-template-columns: 52px repeat(5, 1fr); gap: 4px; margin-bottom: 4px; align-items: stretch; }
 .head {
-  position: sticky; top: 0; z-index: 2; background: var(--bg); padding: 8px 0 6px; margin: 0;
+  position: sticky; top: calc(var(--bar-h, 0px) - 1px); z-index: 2; background: var(--bg); padding: 8px 0 6px; margin: 0;
   font-size: .78rem; color: var(--muted); text-align: center; font-variant-numeric: tabular-nums;
 }
-.week { font-size: .8rem; font-weight: 600; color: var(--muted); padding: 14px 0 6px; }
+.week { font-size: .72rem; font-weight: 700; letter-spacing: .06em; text-transform: uppercase; color: var(--muted); padding: 16px 0 6px; }
 .day { font-size: .78rem; line-height: 1.2; display: flex; flex-direction: column; justify-content: center; }
 .day strong { font-size: .9rem; }
 .today .day strong { color: var(--accent); }
 .dimmed .cell { opacity: .45; }
 /* Teksten bliver på én linje ("Min tur" brød ellers med stor skrift på telefonen og skubbede rækken). */
 .cell {
-  min-height: 46px; min-width: 0; padding: 0 2px; border-radius: 8px; font-size: min(.78rem, 3.3vw);
+  min-height: 44px; min-width: 0; padding: 0 2px; border-radius: 12px; font-size: min(.78rem, 3.3vw);
   white-space: nowrap; overflow: hidden; text-overflow: clip;
   display: flex; align-items: center; justify-content: center; background: var(--taken); color: var(--taken-text);
 }
 /* Grøn = ledig, blå = din. Fuld farve: kan bookes / er booket. Blød: ledig uden booking / autobooket.
    Stiplet betyder kun "venter" (forhåndsbooket, ikke booket endnu). Optaget er en kort grå streg:
    tydelig nok til at se, men roligere end en blok i hver celle. */
-.cell.free { background: var(--free); color: var(--free-text); font-weight: 600; }
-.cell.mine, .cell.active { background: var(--mine); color: var(--mine-text); font-weight: 600; }
-.cell.mine.auto { background: var(--mine-soft); color: var(--mine-soft-text); flex-direction: column; line-height: 1.15; }
+.cell.free { background: linear-gradient(160deg, color-mix(in srgb, var(--free) 85%, #7ee0b3), var(--free)); color: var(--free-text); font-weight: 650; box-shadow: 0 3px 10px color-mix(in srgb, var(--free) 28%, transparent); }
+.cell.mine, .cell.active { background: linear-gradient(160deg, color-mix(in srgb, var(--mine) 80%, #7b5cff), var(--mine)); color: var(--mine-text); font-weight: 650; box-shadow: 0 3px 10px color-mix(in srgb, var(--mine) 28%, transparent); }
+.cell.mine.auto { background: var(--mine-soft); box-shadow: none; color: var(--mine-soft-text); flex-direction: column; line-height: 1.15; }
 .cell.auto small { font-size: .82em; font-weight: 500; }
 .cell.max { background: var(--free-soft); color: var(--free-soft-text); font-weight: 600; }
 .cell.past { background: none; }
@@ -207,9 +238,11 @@ button.cell.taken { cursor: pointer; }
 dialog {
   border: 0; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); margin: auto 0 0; width: 100%; max-width: 100%;
   max-height: 90dvh; overflow-y: auto;
-  background: var(--panel); color: var(--text); border-radius: 18px 18px 0 0;
+  background: var(--panel); color: var(--text); border-radius: 24px 24px 0 0; box-shadow: 0 -8px 40px rgb(0 0 0 / .18);
 }
-dialog::backdrop { background: rgb(0 0 0 / .45); }
+/* Lille håndtag øverst, som på telefonens egne ark. */
+dialog::before { content: ''; display: block; width: 40px; height: 4px; border-radius: 2px; margin: -8px auto 12px; background: color-mix(in srgb, var(--text) 18%, transparent); }
+dialog::backdrop { background: rgb(0 0 0 / .4); -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); }
 /* Arket glider op nedefra. */
 dialog[open] { animation: sheet-up .24s cubic-bezier(.2, .8, .2, 1); }
 dialog[open]::backdrop { animation: fade-in .24s ease-out; }
@@ -249,12 +282,14 @@ dialog[open]::backdrop { animation: fade-in .24s ease-out; }
 .weekdays.times .weekday { font-size: .8rem; }
 #toast {
   position: fixed; left: 16px; right: 16px; bottom: calc(20px + env(safe-area-inset-bottom)); z-index: 10;
-  background: var(--text); color: var(--bg); padding: 12px 16px; border-radius: 12px; text-align: center;
+  background: var(--text); color: var(--bg); padding: 12px 16px; border-radius: 14px; text-align: center;
+  box-shadow: var(--shadow-lift); animation: toast-in .28s cubic-bezier(.2, .8, .2, 1);
 }
+@keyframes toast-in { from { opacity: 0; transform: translateY(16px) scale(.96); } }
 
 /* Menu i grupper, som telefonens egne indstillinger. */
 #sheetBody h3 + .menu-group { margin-top: -4px; }
-.menu-group { display: grid; background: var(--bg); border: 1px solid var(--line); border-radius: 14px; overflow: hidden; }
+.menu-group { display: grid; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); overflow: hidden; }
 .menu-row {
   display: flex; align-items: center; gap: 10px; width: 100%; min-height: 52px; padding: 0 14px;
   background: none; color: var(--text); border-radius: 0; text-align: left; justify-content: flex-start;
