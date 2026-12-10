@@ -285,7 +285,9 @@ function bookingTile(booking, next) {
     el('span', 'tile-where', where),
   );
   tile.setAttribute('aria-label', `${active ? 'I gang' : 'Booket'} ${dayText(booking.date)} ${booking.start}–${booking.end}, ${where}${auto ? ', autobooket' : ''}`);
-  tile.addEventListener('click', () => openBooking(booking));
+  tile.addEventListener('click', () => {
+    if (booking.place !== view.place || !showInCalendar(booking.date, booking.start)) openBooking(booking);
+  });
   return tile;
 }
 
@@ -305,8 +307,26 @@ function prebookTile(key) {
       : slot ? (open ? 'ledig nu' : 'optaget nu') : (homePlace() || 'venter')),
   );
   tile.setAttribute('aria-label', `Forhåndsbooking ${dayText(date)} ${start}, ${prebookDetail(key)}`);
-  tile.addEventListener('click', () => openPrebook(key));
+  tile.addEventListener('click', () => {
+    if (calendarId !== HOME_CALENDAR_ID || !showInCalendar(date, start)) openPrebook(key);
+  });
   return tile;
+}
+
+// Et tryk på et kort ruller kalenderen hen til tiden og får cellen til at lyse kort op.
+// Falsk, hvis tiden ikke står i kalenderen (et andet vaskeri, længere frem, eller dagen er slut).
+function showInCalendar(date, start) {
+  const row = $(`d${date}`);
+  const index = view.days[0]?.slots.findIndex((slot) => slot.start === start);
+  const target = row && index >= 0 ? row.querySelectorAll('.cell')[index] : null;
+  if (!target) return false;
+  target.scrollIntoView({ block: 'center', behavior: matchMedia('(prefers-reduced-motion: reduce)').matches ? 'auto' : 'smooth' });
+  target.classList.remove('spot');
+  void target.offsetWidth; // Starter animationen forfra ved endnu et tryk.
+  target.classList.add('spot');
+  // Timer i stedet for animationend: uden animation (reduceret bevægelse) kommer den aldrig.
+  setTimeout(() => target.classList.remove('spot'), 1900);
+  return true;
 }
 
 // Kaldes også hvert halve minut, så nedtællingen på det første kort passer.
@@ -826,7 +846,7 @@ function el(tag, className = '', text = '') {
 const CELL_TEXT = { free: 'Fri', mine: 'Min tur', max: '', taken: 'Optaget', past: '', active: 'I gang', pre: 'Venter', auto: 'Min tur' };
 // Forklaringen under tiderne viser kun de slags, der er i kalenderen lige nu, i denne rækkefølge.
 const MAX_TEXT = 'Ledig, ingen booking tilbage';
-const LEGEND = [['free', 'Fri'], ['max', MAX_TEXT], ['mine', 'Min tur'], ['auto', 'Min tur (Auto)'], ['pre', 'Venter'], ['taken', 'Optaget']];
+const LEGEND = [['free', 'Fri'], ['max', MAX_TEXT], ['mine', 'Min tur'], ['auto', 'Min tur (Auto)'], ['pre', 'Forhåndsbooket'], ['taken', 'Optaget']];
 
 function cell(day, slot) {
   // Kalenderen viser en tid i gang som passeret. Kun forsiden ved, at den er din.
@@ -838,11 +858,17 @@ function cell(day, slot) {
   const auto = kind === 'mine' && isAutobooked(view.place, day.date, slot.start);
   const interactive = ['free', 'mine', 'max', 'active', 'pre'].includes(kind)
     || (kind === 'taken' && calendarId === HOME_CALENDAR_ID);
-  const node = el(interactive ? 'button' : 'div', `cell ${kind}${auto ? ' auto' : ''}`, CELL_TEXT[auto ? 'auto' : kind]);
+  // En forhåndsbooking viser, om tiden er ledig eller optaget lige nu, med "venter" småt nedenunder.
+  const open = kind === 'pre' && (slot.kind === 'free' || slot.kind === 'max');
+  const text = kind === 'pre' ? (open ? 'Ledig' : 'Optaget') : CELL_TEXT[auto ? 'auto' : kind];
+  const node = el(interactive ? 'button' : 'div', `cell ${kind}${auto ? ' auto' : ''}${open ? ' open' : ''}`, text);
   // "Min tur (Auto)" er for bredt til én linje i en celle, så (Auto) står småt nedenunder.
   if (auto) node.append(el('small', '', '(Auto)'));
+  if (kind === 'pre') node.append(el('small', '', 'venter'));
   if (interactive) {
-    node.setAttribute('aria-label', `${describe(day, slot)}, ${auto ? 'Min tur, booket automatisk' : kind === 'max' ? MAX_TEXT : CELL_TEXT[kind]}`);
+    const label = auto ? 'Min tur, booket automatisk' : kind === 'max' ? MAX_TEXT
+      : kind === 'pre' ? `Forhåndsbooket, ${open ? 'ledig lige nu' : 'optaget af en anden'}` : CELL_TEXT[kind];
+    node.setAttribute('aria-label', `${describe(day, slot)}, ${label}`);
     node.addEventListener('click', () => (active ? openBooking(booking) : openSlot(day, slot)));
   }
   return node;

@@ -210,7 +210,10 @@ input {
   background: color-mix(in srgb, var(--taken-text) 35%, transparent);
 }
 button.cell.taken { cursor: pointer; }
-.cell.pre { background: none; border: 1.5px dashed var(--mine); color: var(--mine-soft-text); font-weight: 600; }
+.cell.pre { background: none; border: 1.5px dashed var(--mine); color: var(--mine-soft-text); font-weight: 600; flex-direction: column; line-height: 1.15; }
+.cell.pre small { font-size: .78em; font-weight: 500; opacity: .85; }
+/* Forhåndsbooket og ledig lige nu: grøn, så den skiller sig ud. Overvågningen booker den ved næste tjek. */
+.cell.pre.open { border-color: var(--free); background: var(--free-soft); color: var(--free-soft-text); }
 .row.today { background: color-mix(in srgb, var(--accent) 7%, transparent); border-radius: 10px; box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 7%, transparent); }
 .row.today .day { padding-left: 4px; }
 .day-note { grid-column: 2 / -1; align-self: center; font-size: .85rem; color: var(--muted); padding-left: 8px; }
@@ -225,6 +228,7 @@ button.cell.taken { cursor: pointer; }
 .swatch.mine { background: var(--mine); }
 .swatch.auto { background: var(--mine-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mine) 35%, transparent); }
 .swatch.pre { border: 1.5px dashed var(--mine); }
+.swatch.pre.open { border-color: var(--free); background: var(--free-soft); }
 .swatch.taken { position: relative; width: 16px; }
 .swatch.taken::after { left: 0; right: 0; }
 .skeleton .cell, .skeleton .day { background: var(--taken); animation: pulse 1.2s ease-in-out infinite alternate; }
@@ -235,6 +239,14 @@ button.cell.taken { cursor: pointer; }
 .flash { animation: flash 2.4s ease-out; border-radius: 8px; }
 @keyframes flash { 0%, 50% { background: color-mix(in srgb, var(--accent) 35%, transparent); } }
 @media (prefers-reduced-motion: reduce) { .flash { animation: none; outline: 2px solid var(--accent); } }
+/* Cellen man hoppede til fra "Mine tider": en ring der pulserer et par gange og forsvinder. */
+.cell.spot { position: relative; z-index: 1; animation: spot 1.8s ease-out; }
+@keyframes spot {
+  0%, 40%, 80% { box-shadow: 0 0 0 4px color-mix(in srgb, var(--accent) 70%, transparent); }
+  20%, 60% { box-shadow: 0 0 0 8px color-mix(in srgb, var(--accent) 25%, transparent); }
+  100% { box-shadow: 0 0 0 0 transparent; }
+}
+@media (prefers-reduced-motion: reduce) { .cell.spot { animation: none; outline: 3px solid var(--accent); } }
 
 dialog {
   border: 0; padding: 20px 20px calc(20px + env(safe-area-inset-bottom)); margin: auto 0 0; width: 100%; max-width: 100%;
