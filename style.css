@@ -199,6 +199,12 @@ input {
 .utimes { display: grid; gap: 8px; }
 .utime { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; font-size: .82rem; font-variant-numeric: tabular-nums; }
 .utime-count { color: var(--muted); font-size: .75rem; }
+.utime.count-row { grid-template-columns: 112px 1fr 28px; }
+.utime.count-row.hi .utime-start { color: var(--mine); font-weight: 700; }
+.utime-count { text-align: right; }
+.cbar { height: 10px; border-radius: 5px; background: var(--taken); overflow: hidden; }
+.cbar-fill { display: block; height: 100%; min-width: 3px; border-radius: 5px; background: var(--taken-text); }
+.utime.count-row.hi .cbar-fill, .ucard .cbar-fill { background: var(--mine); }
 .urow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); }
 .urow:first-child { border-top: 0; }
 .urow-when { display: grid; font-size: .85rem; min-width: 0; }

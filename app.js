@@ -1747,15 +1747,60 @@ function usageCard(title, group, grace) {
   return card;
 }
 
+// Vandrette søjler med antal, fx afbud pr. dag før tiden. Den største fylder hele bredden.
+function countBars(rows, highlight) {
+  const most = Math.max(1, ...rows.map((r) => r.count));
+  const table = el('div', 'utimes');
+  for (const row of rows) {
+    const line = el('div', `utime count-row${row.label === highlight ? ' hi' : ''}`);
+    const bar = el('div', 'cbar');
+    const fill = el('span', 'cbar-fill');
+    fill.style.width = `${(row.count * 100) / most}%`;
+    bar.append(fill);
+    line.append(el('span', 'utime-start', row.label), bar, el('span', 'utime-count', String(row.count)));
+    table.append(line);
+  }
+  return table;
+}
+
+function durationText(minutes) {
+  if (minutes < 60) return `${minutes} min`;
+  const hours = Math.floor(minutes / 60);
+  return minutes % 60 ? `${hours} t ${minutes % 60} min` : `${hours} t`;
+}
+
+function cancellationNodes(c) {
+  const nodes = [el('h3', '', 'Afbud')];
+  if (!c || !c.total) return [...nodes, el('p', 'muted', 'Ingen afbud registreret endnu.')];
+  nodes.push(el('p', 'muted', `${c.total} afbud siden ${shortDate(c.since)} (${c.span_days} dage)`));
+  nodes.push(countBars(c.by_days, 'Dagen før'));
+  const card = el('div', 'ucard');
+  const head = el('div', 'ucard-head');
+  head.append(el('strong', '', 'Dagen før'), el('span', 'muted', `${c.day_before} afbud · ca. ${c.day_before_per_week} pr. uge`));
+  card.append(head);
+  if (c.day_before) {
+    card.append(el('p', 'muted', 'Hvilken tid blev afbudt'),
+      countBars(c.day_before_starts.map((r) => ({ label: r.start, count: r.count }))),
+      el('p', 'muted', 'Hvornår afbuddet kom'),
+      countBars(c.day_before_parts.map((r) => ({ label: r.label.split(' ')[0], count: r.count }))));
+    if (c.day_before_median_minutes !== null) {
+      card.append(el('p', '', `Typisk taget igen efter ${durationText(c.day_before_median_minutes)} (${c.day_before_taken} af ${c.day_before} blev taget).`));
+    }
+  }
+  nodes.push(card);
+  return nodes;
+}
+
 function usageNodes(data) {
+  const cancelled = cancellationNodes(data.cancellations);
   if (!data.count) {
-    return [el('p', '', 'Ingen målinger endnu. Tider tælles, når de er slut.')];
+    return [...cancelled, el('h3', '', 'Bliver tiderne brugt?'), el('p', '', 'Ingen målinger endnu. Tider tælles, når de er slut.')];
   }
   const span = data.first.slice(0, 10) === data.last.slice(0, 10)
     ? shortDate(data.first.slice(0, 10)) : `${shortDate(data.first.slice(0, 10))}–${shortDate(data.last.slice(0, 10))}`;
-  const nodes = [el('p', 'muted', `${data.count} ${data.count === 1 ? 'tid' : 'tider'} målt · ${span}`)];
+  const nodes = [...cancelled, el('h3', '', 'Bliver tiderne brugt?'),
+    el('p', 'muted', `${data.count} ${data.count === 1 ? 'tid' : 'tider'} målt · ${span}`)];
   if (data.taken.total) nodes.push(usageCard('Booket af andre', data.taken, data.grace));
-  if (data.mine.total) nodes.push(usageCard('Dine tider', data.mine, data.grace));
   if (data.free.total) {
     nodes.push(el('p', 'ufree', `Ikke booket: ${data.free.total} · brugt alligevel: ${data.free.walk_in}`));
   }
@@ -1773,7 +1818,7 @@ function usageNodes(data) {
   if (data.recent.length) {
     nodes.push(el('h3', '', 'Seneste tider'));
     const list = el('div', 'menu-group urecent');
-    for (const item of data.recent) {
+    for (const item of data.recent.filter((r) => r.booked !== 'mine')) {
       const row = el('div', 'urow');
       const when = el('span', 'urow-when');
       when.append(el('strong', '', `${dayText(item.slot.slice(0, 10))} ${item.slot.slice(11)}`),
