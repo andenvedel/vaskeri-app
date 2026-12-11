@@ -1705,7 +1705,7 @@ async function openStatus() {
 // --- Statistik: bliver bookede tider brugt? (usage.py på serveren) ---------------------------------
 
 const VERDICT = {
-  used: 'Brugt', late_start: 'Sen start', unused: 'Ikke brugt', walk_in: 'Brugt uden booking',
+  used: 'Brugt', late_start: 'Startet efter 15 min', unused: 'No-show', walk_in: 'Brugt uden booking',
   empty: 'Tom', unknown: 'Ukendt',
 };
 const BOOKED = { taken: 'Booket af en beboer', mine: 'Din tid', free: 'Ingen havde booket', unknown: 'Ukendt om den var booket' };
@@ -1729,13 +1729,25 @@ function usageCard(title, group, grace) {
   const card = el('div', 'ucard');
   const head = el('div', 'ucard-head');
   head.append(el('strong', '', title), el('span', 'muted', `${group.total} ${group.total === 1 ? 'tid' : 'tider'}`));
-  const legend = el('div', 'ulegend');
-  for (const [key, cls, name] of [['used', 'used', 'Brugt'], ['late_start', 'late', 'Sen start'], ['unused', 'unused', 'Ikke brugt']]) {
+  const legend = el('div', 'ulegend column');
+  for (const [key, cls, name] of [
+    ['used', 'used', 'Brugt af den der bookede (start inden for 15 min)'],
+    ['late_start', 'late', 'Startet efter 15 min (den der bookede kom sent, eller en anden)'],
+    ['unused', 'unused', 'No-show (stadig booket, ingen maskine startet)'],
+  ]) {
     const item = el('span', `ulegend-item ${cls}`);
     item.append(el('b', '', `${percent(group[key], group.total)} %`), el('span', '', ` ${name} (${group[key]})`));
     legend.append(item);
   }
-  card.append(head, usageBar(group), legend);
+  // Starter efter 15 min kan være begge dele. Derfor et spænd i stedet for ét tal.
+  const low = percent(group.used, group.total);
+  const high = percent(group.used + group.late_start, group.total);
+  const range = el('div', 'urange');
+  range.append(
+    el('p', '', low === high ? `Den der bookede brugte tiden: ${low} %` : `Den der bookede brugte tiden: mellem ${low} % og ${high} %`),
+    el('p', 'muted', group.late_start ? `En anden kan højst have brugt ${high - low} % af tiderne.` : 'Ingen tider blev startet af en anden.'),
+  );
+  card.append(head, usageBar(group), range, legend);
   const notes = [];
   if (group.median_start !== null) {
     const m = group.median_start;
@@ -1858,8 +1870,8 @@ function dayBeforePage(c) {
 
 // Hvad der blev af alle bookinger: brugt af den der bookede, af en anden, slettet før tiden, ikke brugt.
 const OUTCOMES = [
-  ['used', 'used', 'Brugt af den der bookede'], ['late_start', 'late', 'Brugt af en anden / sen start'],
-  ['cancelled', 'cancelled', 'Slettet før tiden'], ['unused', 'unused', 'Ikke brugt'],
+  ['used', 'used', 'Brugt af den der bookede'], ['late_start', 'late', 'Startet efter 15 min (sent eller en anden)'],
+  ['cancelled', 'cancelled', 'Slettet før tiden'], ['unused', 'unused', 'No-show'],
 ];
 
 function outcomeCard(o) {
@@ -1916,18 +1928,35 @@ function overviewPage(data) {
     keyNumber(c.median_retaken_minutes != null ? durationText(c.median_retaken_minutes) : '–', 'før et afbud typisk er taget igen'),
   );
   if (o.total) grid.append(keyNumber(`${percent(o.used, o.total)} %`, 'af bookinger brugt af den der bookede'));
-  if (o.total) grid.append(keyNumber(`${percent(o.unused, o.total)} %`, 'af bookinger slet ikke brugt'));
+  if (o.total) grid.append(keyNumber(`${percent(o.unused, o.total)} %`, 'no-shows: booket, ikke slettet, ikke brugt'));
   nodes.push(grid);
   if (o.total) nodes.push(outcomeCard(o));
   else nodes.push(el('p', 'muted', 'Brugen af tider måles først, når tiderne er slut.'));
   return nodes;
 }
 
+// No-shows: tider der var booket ved start, ikke blev slettet, og hvor ingen maskine startede.
+// Afbud for sent: slettet under 2 t før start, og så stod tiden tom.
+function noShowCard(taken, o) {
+  const card = el('div', 'ucard');
+  const head = el('div', 'ucard-head');
+  head.append(el('strong', '', 'No-shows'), el('span', 'muted', `${taken.unused} af ${taken.total} bookinger`));
+  card.append(head, el('p', 'big', `${percent(taken.unused, taken.total)} %`),
+    el('p', 'muted', 'Booket helt frem til start, ikke slettet, og ingen maskine startede i hele tiden.'));
+  if (o?.late_cancel_wasted !== undefined) {
+    card.append(el('p', '', o.late_cancel_wasted
+      ? `Desuden ${o.late_cancel_wasted} ${o.late_cancel_wasted === 1 ? 'tid' : 'tider'} slettet under 2 t før start, som så stod tom${o.late_cancel_wasted === 1 ? '' : 'me'}.`
+      : 'Ingen tider blev slettet så sent, at de stod tomme.'));
+  }
+  return card;
+}
+
 function usagePage(data) {
-  const nodes = [el('p', 'sintro', 'Bliver bookede tider brugt? Målt på maskinerne i hvert tidsrum (dine egne tider er ikke med).')];
+  const nodes = [el('p', 'sintro', 'Bliver bookede tider brugt? Målt på maskinerne i hvert tidsrum (dine egne tider er ikke med). Hvem der startede en maskine, kan kun vides de første 15 min.')];
   if (!data.count) return [...nodes, el('p', 'muted', 'Ingen målte tider med dette filter. Tider tælles, når de er slut.')];
   nodes.push(el('p', 'muted', measuredText(data)));
   if (data.taken.total) nodes.push(usageCard('Bookede tider: blev de brugt?', data.taken, data.grace));
+  if (data.taken.total) nodes.push(noShowCard(data.taken, data.outcomes));
   if (data.free.total) {
     nodes.push(el('p', 'ufree', `Tider ingen havde booket: ${data.free.total} · brugt alligevel: ${data.free.walk_in}`));
   }

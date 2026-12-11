@@ -229,7 +229,12 @@ input {
 .ubar-part.cancelled, .ulegend-item.cancelled::before { background: var(--mine); }
 .ubar.tall { height: 16px; border-radius: 8px; }
 .ulegend.column { display: grid; gap: 4px; }
+.ulegend.column .ulegend-item { display: grid; grid-template-columns: 12px 44px 1fr; align-items: baseline; gap: 0; }
+.ulegend.column .ulegend-item::before { align-self: center; }
+.ulegend-item b { white-space: nowrap; }
 .ubar-part.kept { background: var(--taken-text); opacity: .45; }
+.urange p { margin: 0; }
+.urange p:first-child { font-weight: 650; }
 .ucard p.big { font-size: 1.6rem; font-weight: 700; letter-spacing: -.01em; }
 .ulegend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8rem; }
 .ulegend-item { display: inline-flex; align-items: center; gap: 2px; }
