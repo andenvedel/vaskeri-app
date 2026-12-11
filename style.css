@@ -162,7 +162,7 @@ input {
 .tile-day { font-size: .98rem; font-weight: 700; letter-spacing: -.01em; }
 .tile-time { font-size: .85rem; }
 .tile-where { font-size: .72rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
-.tile.auto .tile-tag { color: var(--mine-soft-text); }
+.tile.auto .tile-tag { color: var(--mine); }
 /* Den næste tid: bredere og blå, med nedtælling. */
 .tile.next {
   width: 156px; border-color: transparent; color: #fff;
@@ -195,13 +195,14 @@ input {
   white-space: nowrap; overflow: hidden; text-overflow: clip;
   display: flex; align-items: center; justify-content: center; background: var(--taken); color: var(--taken-text);
 }
-/* Grøn = ledig, blå = din. Fuld farve: kan bookes / er booket. Blød: ledig uden booking / autobooket.
+/* Grøn = ledig, blå = din. Fuld farve: kan bookes / er booket (også autobooket: den er lige så meget din).
+   Blød grøn: ledig uden booking.
    Stiplet betyder kun "venter" (forhåndsbooket, ikke booket endnu). Optaget er en kort grå streg:
    tydelig nok til at se, men roligere end en blok i hver celle. */
 .cell.free { background: linear-gradient(160deg, color-mix(in srgb, var(--free) 85%, #7ee0b3), var(--free)); color: var(--free-text); font-weight: 650; box-shadow: 0 3px 10px color-mix(in srgb, var(--free) 28%, transparent); }
 .cell.mine, .cell.active { background: linear-gradient(160deg, color-mix(in srgb, var(--mine) 80%, #7b5cff), var(--mine)); color: var(--mine-text); font-weight: 650; box-shadow: 0 3px 10px color-mix(in srgb, var(--mine) 28%, transparent); }
-.cell.mine.auto { background: var(--mine-soft); box-shadow: none; color: var(--mine-soft-text); flex-direction: column; line-height: 1.15; }
-.cell.auto small { font-size: .82em; font-weight: 500; }
+.cell.mine.auto { flex-direction: column; line-height: 1.15; }
+.cell.auto small { font-size: .78em; font-weight: 600; opacity: .85; letter-spacing: .02em; }
 .cell.max { background: var(--free-soft); color: var(--free-soft-text); font-weight: 600; }
 .cell.past { background: none; }
 .cell.taken { background: none; color: transparent; position: relative; }
@@ -226,7 +227,7 @@ button.cell.taken { cursor: pointer; }
 .swatch.free { background: var(--free); }
 .swatch.max { background: var(--free-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--free) 35%, transparent); }
 .swatch.mine { background: var(--mine); }
-.swatch.auto { background: var(--mine-soft); box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--mine) 35%, transparent); }
+.swatch.auto { background: var(--mine); }
 .swatch.pre { border: 1.5px dashed var(--mine); }
 .swatch.pre.open { border-color: var(--free); background: var(--free-soft); }
 .swatch.taken { position: relative; width: 16px; }

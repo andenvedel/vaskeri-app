@@ -57,6 +57,7 @@ const DEFAULT_SETTINGS = {
   QUIET_END: '07:00',
   NOTIFY_NIGHT_DAYS: '2',
   WASH_PAUSE_DAYS: '10',
+  WASH_PAUSE_QUIET: 'false',
   NOTIFY_MACHINE_DONE: 'false',
   NOTIFY_MACHINE_ALMOST_DONE_MINUTES: '0',
   NOTIFY_MACHINE_DONE_VIBRATE: 'true',
@@ -1157,12 +1158,17 @@ function renderPause() {
   const chip = $('pauseChip');
   chip.hidden = !until;
   chip.classList.add('on');
-  if (until) chip.textContent = `Pause · ingen besked om afbud før ${shortDate(until)}`;
+  if (until) chip.textContent = pauseText(until, 'Pause · ');
 }
 
 const controlUrl = () => `${NTFY}/${encodeURIComponent(saved.topic)}-styring`;
 const settings = () => ({ ...DEFAULT_SETTINGS, ...saved.settings });
 const washPauseDays = () => Number(settings().WASH_PAUSE_DAYS);
+function pauseText(until, prefix = '') {
+  return settings().WASH_PAUSE_QUIET === 'true'
+    ? `${prefix}afbud før ${shortDate(until)} uden vibration`
+    : `${prefix}ingen besked om afbud før ${shortDate(until)}`;
+}
 
 const useServer = () => Boolean(saved.serverPassword);
 const hasControl = () => useServer() || Boolean(saved.topic);
@@ -1209,7 +1215,7 @@ async function sendCommand(command, until) {
   saved.pauseUntil = until;
   save();
   render();
-  toast(until ? `Ingen besked før ${shortDate(until)}` : 'Pause slået fra');
+  toast(until ? pauseText(until).replace(/^./, (c) => c.toUpperCase()) : 'Pause slået fra');
 }
 
 function pauseDays(days) {
@@ -1475,6 +1481,7 @@ function openNotifications() {
       numberField(draft, 'NOTIFY_MIN_LEAD_MINUTES', 'Ignorér tider der starter om under (minutter)', 0, 720),
       numberField(draft, 'NOTIFY_URGENT_DAYS', 'Høj prioritet inden for (dage)', 0, 30),
       numberField(draft, 'WASH_PAUSE_DAYS', 'Dage på pause efter "Har vasket"', 1, 30),
+      toggleField(draft, 'WASH_PAUSE_QUIET', 'Vis afbud under pausen, bare uden vibration'),
     ]),
     section('Stille tid', () => `${draft.QUIET_START}–${draft.QUIET_END} · væk kun for ${draft.NOTIFY_NIGHT_DAYS} dage frem`, [
       timeField(draft, 'QUIET_START', 'Fra'),
