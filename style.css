@@ -223,6 +223,10 @@ input {
 .utime { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; font-size: .82rem; font-variant-numeric: tabular-nums; }
 .utime-count { color: var(--muted); font-size: .75rem; }
 .utime.count-row { grid-template-columns: 112px 1fr 28px; }
+button.utime.count-row { width: 100%; min-height: 30px; padding: 2px 0; background: none; color: inherit; font: inherit; font-size: .82rem; text-align: left; border-radius: 6px; }
+button.utime.count-row:active { background: color-mix(in srgb, var(--mine) 12%, transparent); }
+.weekdays.leads { grid-template-columns: repeat(4, 1fr); }
+.weekdays.leads .weekday { font-size: .75rem; min-height: 40px; }
 .utime.count-row.hi .utime-start { color: var(--mine); font-weight: 700; }
 .utime-count { text-align: right; }
 .cbar { height: 10px; border-radius: 5px; background: var(--taken); overflow: hidden; }

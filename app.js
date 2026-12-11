@@ -1748,11 +1748,17 @@ function usageCard(title, group, grace) {
 }
 
 // Vandrette søjler med antal, fx afbud pr. dag før tiden. Den største fylder hele bredden.
-function countBars(rows, highlight) {
+function countBars(rows, highlight, chosen = []) {
   const most = Math.max(1, ...rows.map((r) => r.count));
   const table = el('div', 'utimes');
   for (const row of rows) {
-    const line = el('div', `utime count-row${row.label === highlight ? ' hi' : ''}`);
+    const hi = row.label === highlight || chosen.includes(row.key);
+    const line = el(row.key === undefined ? 'div' : 'button', `utime count-row${hi ? ' hi' : ''}`);
+    if (row.key !== undefined) {
+      line.type = 'button';
+      line.dataset.lead = String(row.key);
+      line.setAttribute('aria-pressed', String(chosen.includes(row.key)));
+    }
     const bar = el('div', 'cbar');
     const fill = el('span', 'cbar-fill');
     fill.style.width = `${(row.count * 100) / most}%`;
@@ -1761,6 +1767,12 @@ function countBars(rows, highlight) {
     table.append(line);
   }
   return table;
+}
+
+function hoursText(hours) {
+  if (hours < 1) return `${Math.round(hours * 60)} min`;
+  if (hours < 48) return `${Math.round(hours)} t`;
+  return `${Math.round(hours / 24)} dage`;
 }
 
 function durationText(minutes) {
@@ -1774,6 +1786,17 @@ function cancellationNodes(c) {
   if (!c || !c.total) return [...nodes, el('p', 'muted', 'Ingen afbud med dette filter.')];
   nodes.push(el('p', 'muted', `${c.total} afbud siden ${shortDate(c.since)} (${c.span_days} dage)`));
   nodes.push(countBars(c.by_days, 'Dagen før'));
+  if (c.by_hours) {
+    const card = el('div', 'ucard');
+    const head = el('div', 'ucard-head');
+    head.append(el('strong', '', 'Hvor længe før start'), el('span', 'muted', `typisk ${hoursText(c.median_hours)} før`));
+    card.append(head, countBars(c.by_hours, null, statsFilter().leads),
+      el('p', 'muted', 'Tryk på en søjle for kun at se de afbud.'));
+    if (c.median_retaken_minutes !== null) {
+      card.append(el('p', '', `Typisk taget igen efter ${durationText(c.median_retaken_minutes)} (${c.retaken} af ${c.total} blev taget).`));
+    }
+    nodes.push(card);
+  }
   const card = el('div', 'ucard');
   const head = el('div', 'ucard-head');
   head.append(el('strong', '', 'Dagen før'), el('span', 'muted', `${c.day_before} afbud · ca. ${c.day_before_per_week} pr. uge`));
@@ -1869,9 +1892,11 @@ function usageNodes(data) {
 // Filtrene huskes på telefonen. Alle filtre gælder tidens dato og start, ikke hvornår afbuddet kom.
 const PERIODS = [['7', '7 dage'], ['30', '30 dage'], ['90', '90 dage'], ['all', 'Alt'], ['custom', 'Vælg datoer']];
 const QUICK_DAYS = [['Alle', []], ['Hverdage', [0, 1, 2, 3, 4]], ['Weekend', [5, 6]]];
+// Samme spande som serveren (stats.LEAD_HOURS). Indekset sendes som ?lead=.
+const LEADS = ['Under 2 t', '2–6 t', '6–12 t', '12–24 t', '1–2 dage', '2–3 dage', '3–7 dage', 'Over 7 dage'];
 
 function statsFilter() {
-  const f = { period: 'all', from: '', to: '', days: [], starts: [], ...(saved.statsFilter || {}) };
+  const f = { period: 'all', from: '', to: '', days: [], starts: [], leads: [], ...(saved.statsFilter || {}) };
   saved.statsFilter = f;
   return f;
 }
@@ -1891,6 +1916,7 @@ function statsQuery(f) {
   if (to) params.set('to', to);
   if (f.days.length && f.days.length < 7) params.set('days', f.days.join(','));
   if (f.starts.length && f.starts.length < SLOT_STARTS.length) params.set('starts', f.starts.join(','));
+  if (f.leads.length && f.leads.length < LEADS.length) params.set('lead', f.leads.join(','));
   const text = params.toString();
   return text ? `?${text}` : '';
 }
@@ -1904,6 +1930,7 @@ function filterText(f) {
   const parts = [period];
   if (f.days.length && f.days.length < 7) parts.push(days && days !== 'Alle' ? days.toLowerCase() : f.days.map((d) => SETTING_WEEKDAYS[d]).join(' '));
   if (f.starts.length && f.starts.length < SLOT_STARTS.length) parts.push(f.starts.join(' '));
+  if (f.leads.length && f.leads.length < LEADS.length) parts.push(`afbud ${f.leads.map((i) => LEADS[i]).join(', ')} før`);
   return parts.join(' · ');
 }
 
@@ -1972,6 +1999,8 @@ function statsFilterPanel(f, refresh) {
     quick.append(button);
   }
   const starts = toggleChips(SLOT_STARTS, SLOT_STARTS, f.starts, changed, 'times');
+  const leads = toggleChips(LEADS.map((_, i) => i), LEADS, f.leads, changed, 'leads');
+  panel.leads = leads;
   const reset = action('Nulstil filter', 'secondary', () => {
     saved.statsFilter = null;
     save();
@@ -1979,7 +2008,8 @@ function statsFilterPanel(f, refresh) {
   });
   panel.append(summary, el('span', 'muted', 'Periode'), periods, dates,
     el('span', 'muted', 'Ugedage (ingen valgt = alle)'), quick, days,
-    el('span', 'muted', 'Starttider (ingen valgt = alle)'), starts, reset);
+    el('span', 'muted', 'Starttider (ingen valgt = alle)'), starts,
+    el('span', 'muted', 'Afbud hvor længe før start (gælder kun afbud)'), leads, reset);
   return panel;
 }
 
@@ -2005,7 +2035,14 @@ async function openStats() {
     results.classList.remove('loading');
     results.replaceChildren(...nodes);
   }
-  sheet(title, statsFilterPanel(f, refresh), results, back);
+  const panel = statsFilterPanel(f, refresh);
+  // Et tryk på en søjle i "Hvor længe før start" slår netop den spand til eller fra i filtret.
+  results.addEventListener('click', (event) => {
+    const row = event.target.closest('[data-lead]');
+    if (!row) return;
+    panel.leads.children[Number(row.dataset.lead)].click();
+  });
+  sheet(title, panel, results, back);
   refresh();
 }
 
