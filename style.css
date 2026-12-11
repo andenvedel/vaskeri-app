@@ -163,15 +163,50 @@ input {
 .tile-time { font-size: .85rem; }
 .tile-where { font-size: .72rem; color: var(--muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 100%; }
 .tile.auto .tile-tag { color: var(--mine); }
-/* Den næste tid: bredere og blå, med nedtælling. */
+/* Den næste tid: bredere, med nedtælling. Blød blå som de andre, til det er i dag.
+   I dag: fuld blå. I gang: grøn (samme farver som kalenderen). */
 .tile.next {
-  width: 156px; border-color: transparent; color: #fff;
+  width: 156px; background: var(--mine-soft); border-color: color-mix(in srgb, var(--mine) 35%, transparent);
+}
+.tile.next .tile-tag {
+  justify-self: start; color: var(--mine-soft-text); padding: 1px 7px; margin-left: -2px; border-radius: 6px;
+  background: color-mix(in srgb, var(--mine) 18%, transparent);
+}
+.tile.next .tile-day { font-size: 1.1rem; }
+.tile.today { border-color: color-mix(in srgb, var(--mine) 55%, transparent); }
+.tile.next.today, .tile.active {
+  border-color: transparent; color: #fff;
   background: linear-gradient(140deg, color-mix(in srgb, var(--mine) 78%, #7b5cff), color-mix(in srgb, var(--mine) 92%, #000));
   box-shadow: 0 6px 18px color-mix(in srgb, var(--mine) 35%, transparent);
 }
-.tile.next .tile-tag, .tile.next .tile-where { color: rgb(255 255 255 / .82); }
-.tile.next .tile-day { font-size: 1.1rem; }
+.tile.next.today .tile-tag, .tile.active .tile-tag { color: #fff; background: rgb(255 255 255 / .2); }
+.tile.next.today .tile-where, .tile.active .tile-where { color: rgb(255 255 255 / .82); }
 .tile.active { background: linear-gradient(140deg, color-mix(in srgb, var(--free) 85%, #9be15d), var(--free)); box-shadow: 0 6px 18px color-mix(in srgb, var(--free) 35%, transparent); }
+
+/* Statistik: grøn = brugt, orange = sen start, grå = ikke brugt. */
+.ucard { display: grid; gap: 8px; padding: 12px 14px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
+.ucard-head { display: flex; justify-content: space-between; align-items: baseline; gap: 8px; }
+.ucard p { margin: 0; }
+.ubar { display: flex; gap: 2px; height: 10px; border-radius: 5px; overflow: hidden; background: var(--taken); min-width: 0; }
+.ubar-part { flex: 1 1 0; min-width: 4px; }
+.ubar-part.used, .ulegend-item.used::before, .uchip.used, .uchip.walk_in { background: var(--free); }
+.ubar-part.late, .ulegend-item.late::before, .uchip.late_start { background: var(--busy); }
+.ubar-part.unused, .ulegend-item.unused::before { background: var(--taken-text); }
+.ulegend { display: flex; flex-wrap: wrap; gap: 4px 14px; font-size: .8rem; }
+.ulegend-item { display: inline-flex; align-items: center; gap: 2px; }
+.ulegend-item::before { content: ''; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; }
+.ufree { margin: 0; font-size: .85rem; }
+.utimes { display: grid; gap: 8px; }
+.utime { display: grid; grid-template-columns: 44px 1fr auto; gap: 10px; align-items: center; font-size: .82rem; font-variant-numeric: tabular-nums; }
+.utime-count { color: var(--muted); font-size: .75rem; }
+.urow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); }
+.urow:first-child { border-top: 0; }
+.urow-when { display: grid; font-size: .85rem; min-width: 0; }
+.urow-when small { color: var(--muted); font-size: .72rem; }
+.uchip { flex: none; font-size: .72rem; font-weight: 650; padding: 2px 8px; border-radius: 999px; color: #fff; background: var(--taken-text); white-space: nowrap; }
+.uchip.used, .uchip.walk_in { color: var(--free-text); }
+.uchip.late_start { color: #1a1205; }
+.uchip.empty, .uchip.unknown { background: var(--taken); color: var(--taken-text); }
 /* Forhåndsbooking: stiplet = venter. Grøn mærkat, når tiden er ledig lige nu. */
 .tile.pre { background: color-mix(in srgb, var(--panel) 55%, transparent); border: 1.5px dashed color-mix(in srgb, var(--mine) 60%, transparent); box-shadow: none; }
 .tile.pre .tile-tag { color: var(--mine-soft-text); }
@@ -188,7 +223,8 @@ input {
 .day { font-size: .78rem; line-height: 1.2; display: flex; flex-direction: column; justify-content: center; }
 .day strong { font-size: .9rem; }
 .today .day strong { color: var(--accent); }
-.dimmed .cell { opacity: .45; }
+/* Pausen dæmper kun andres/ledige tider. Dine egne er stadig dine. */
+.dimmed .cell:not(.mine):not(.active) { opacity: .45; }
 /* Teksten bliver på én linje ("Min tur" brød ellers med stor skrift på telefonen og skubbede rækken). */
 .cell {
   min-height: 44px; min-width: 0; padding: 0 2px; border-radius: 12px; font-size: min(.78rem, 3.3vw);

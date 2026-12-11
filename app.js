@@ -274,7 +274,8 @@ function nextBooking() {
 function bookingTile(booking, next) {
   const active = isActive(booking);
   const auto = isAutobooked(booking.place, booking.date, booking.start);
-  const tile = el('button', `tile${next ? ' next' : ''}${active ? ' active' : ''}${auto ? ' auto' : ''}`);
+  const today = booking.date === isoDate(new Date());
+  const tile = el('button', `tile${next ? ' next' : ''}${today ? ' today' : ''}${active ? ' active' : ''}${auto ? ' auto' : ''}`);
   const minutes = Math.ceil((new Date(`${booking.date}T${booking.start}:00`) - new Date()) / 60000);
   const where = booking.place === view.place ? booking.machines : `${booking.place} · ${booking.machines}`;
   let tag = auto ? 'Auto' : 'Booket';
@@ -1701,6 +1702,111 @@ async function openStatus() {
   if (loading.isConnected) sheet(title, ...nodes, back);
 }
 
+// --- Statistik: bliver bookede tider brugt? (usage.py på serveren) ---------------------------------
+
+const VERDICT = {
+  used: 'Brugt', late_start: 'Sen start', unused: 'Ikke brugt', walk_in: 'Brugt uden booking',
+  empty: 'Tom', unknown: 'Ukendt',
+};
+const BOOKED = { taken: 'Booket af en anden', mine: 'Din tid', free: 'Ikke booket', unknown: 'Booking ukendt' };
+const percent = (part, total) => (total ? Math.round((part * 100) / total) : 0);
+
+// Én vandret søjle: brugt (grøn), sen start (orange), ikke brugt (grå).
+function usageBar(group) {
+  const bar = el('div', 'ubar');
+  for (const [key, cls] of [['used', 'used'], ['late_start', 'late'], ['unused', 'unused']]) {
+    if (!group[key]) continue;
+    const part = el('span', `ubar-part ${cls}`);
+    part.style.flexGrow = String(group[key]);
+    bar.append(part);
+  }
+  bar.setAttribute('role', 'img');
+  bar.setAttribute('aria-label', `Brugt ${group.used}, sen start ${group.late_start}, ikke brugt ${group.unused}`);
+  return bar;
+}
+
+function usageCard(title, group, grace) {
+  const card = el('div', 'ucard');
+  const head = el('div', 'ucard-head');
+  head.append(el('strong', '', title), el('span', 'muted', `${group.total} ${group.total === 1 ? 'tid' : 'tider'}`));
+  const legend = el('div', 'ulegend');
+  for (const [key, cls, name] of [['used', 'used', 'Brugt'], ['late_start', 'late', 'Sen start'], ['unused', 'unused', 'Ikke brugt']]) {
+    const item = el('span', `ulegend-item ${cls}`);
+    item.append(el('b', '', `${percent(group[key], group.total)} %`), el('span', '', ` ${name} (${group[key]})`));
+    legend.append(item);
+  }
+  card.append(head, usageBar(group), legend);
+  const notes = [];
+  if (group.median_start !== null) {
+    const m = group.median_start;
+    notes.push(`Første start typisk ${Math.abs(m)} min ${m < 0 ? 'før' : 'efter'} tidens start`);
+  }
+  if (group.early) notes.push(`${group.early} startet før tiden (vask løb ind i tiden)`);
+  if (notes.length) card.append(el('p', 'muted', notes.join(' · ')));
+  card.title = `Brugt = start inden for ${grace} min, hvor kun den der bookede kan starte maskinerne.`;
+  return card;
+}
+
+function usageNodes(data) {
+  if (!data.count) {
+    return [el('p', '', 'Ingen målinger endnu. Tider tælles, når de er slut.')];
+  }
+  const span = data.first.slice(0, 10) === data.last.slice(0, 10)
+    ? shortDate(data.first.slice(0, 10)) : `${shortDate(data.first.slice(0, 10))}–${shortDate(data.last.slice(0, 10))}`;
+  const nodes = [el('p', 'muted', `${data.count} ${data.count === 1 ? 'tid' : 'tider'} målt · ${span}`)];
+  if (data.taken.total) nodes.push(usageCard('Booket af andre', data.taken, data.grace));
+  if (data.mine.total) nodes.push(usageCard('Dine tider', data.mine, data.grace));
+  if (data.free.total) {
+    nodes.push(el('p', 'ufree', `Ikke booket: ${data.free.total} · brugt alligevel: ${data.free.walk_in}`));
+  }
+  if (data.by_time.length) {
+    nodes.push(el('h3', '', 'Pr. tidspunkt'));
+    const table = el('div', 'utimes');
+    for (const row of data.by_time) {
+      const line = el('div', 'utime');
+      line.append(el('span', 'utime-start', row.start), usageBar(row),
+        el('span', 'utime-count', `${percent(row.used, row.total)} % af ${row.total}`));
+      table.append(line);
+    }
+    nodes.push(table);
+  }
+  if (data.recent.length) {
+    nodes.push(el('h3', '', 'Seneste tider'));
+    const list = el('div', 'menu-group urecent');
+    for (const item of data.recent) {
+      const row = el('div', 'urow');
+      const when = el('span', 'urow-when');
+      when.append(el('strong', '', `${dayText(item.slot.slice(0, 10))} ${item.slot.slice(11)}`),
+        el('small', '', BOOKED[item.booked] || item.booked));
+      const first = item.first_start;
+      const start = first === null || first === undefined ? '' : ` · ${first < 0 ? `${-first} min før` : `${first} min`}`;
+      row.append(when, el('span', `uchip ${item.verdict}`, `${VERDICT[item.verdict] || item.verdict}${start}`));
+      list.append(row);
+    }
+    nodes.push(list);
+  }
+  const foot = [`"Brugt": første maskine startet inden for ${data.grace} min, hvor kun den der bookede kan starte dem.`];
+  if (data.unknown) foot.push(`${data.unknown} ${data.unknown === 1 ? 'tid' : 'tider'} uden kendt booking er ikke talt med.`);
+  if (data.gaps) foot.push(`${data.gaps} med huller i målingerne kan være skæve.`);
+  nodes.push(el('p', 'muted', foot.join(' ')));
+  return nodes;
+}
+
+async function openStats() {
+  const title = el('h2', '', 'Statistik');
+  const back = action('Tilbage', 'secondary', openMenu);
+  if (!useServer()) return notConnected('Statistik', back);
+  const loading = el('p', 'muted', 'Henter...');
+  sheet(title, loading, back);
+  let nodes;
+  try {
+    nodes = usageNodes(await server('/api/usage'));
+  } catch (error) {
+    nodes = [el('p', '', `Kunne ikke hente statistik. ${error.message}`)];
+  }
+  if (loading.isConnected) sheet(title, ...nodes, back);
+}
+
 // --- Push-notifikationer direkte fra vores server ----------------------------------------------
 
 const pushSupported = () => 'serviceWorker' in navigator && 'PushManager' in window && 'Notification' in window;
@@ -1881,6 +1987,7 @@ function openMenu() {
     ...menuGroup(
       'Overvågning',
       menuRow('Status', health ? (health.ok ? 'Kører' : 'Problem') : '', openStatus, health && !health.ok ? 'warn' : ''),
+      menuRow('Statistik', 'Bruges tiderne?', openStats),
     ),
     ...menuGroup(
       'Konto',
