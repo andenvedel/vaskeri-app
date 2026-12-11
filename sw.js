@@ -1,5 +1,5 @@
 // Gemmer kun selve appen. API-kald og ntfy går udenom, så login og tider aldrig caches.
-const CACHE = 'vasketider-v10';
+const CACHE = 'vasketider-v12';
 // Kodeordet til tjekket, lagt her af appen, så knapperne i notifikationer kan sende kommandoer.
 const CONFIG_CACHE = 'vasketider-config';
 const FILES = ['./', 'index.html', 'style.css', 'app.js', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'badge-96.png'];

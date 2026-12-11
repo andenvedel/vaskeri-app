@@ -200,7 +200,21 @@ input {
 .sfilter-dates { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
 .sfilter-dates[hidden] { display: none; }
 .sfilter-dates input { width: 100%; min-width: 0; }
-.sresults { display: grid; gap: 10px; transition: opacity .15s; }
+.sresults { display: grid; gap: 10px; transition: opacity .15s; min-height: 200px; align-content: start; }
+/* Faner: hver side sit spørgsmål. Bliver stående øverst, når man ruller. */
+.stabs {
+  position: sticky; top: -20px; z-index: 1; display: flex; gap: 6px; overflow-x: auto; scrollbar-width: none;
+  margin: 0 -20px; padding: 8px 20px; background: var(--panel); border-bottom: 1px solid var(--line);
+}
+.stabs::-webkit-scrollbar { display: none; }
+.stab { flex: none; min-height: 36px; padding: 0 14px; border-radius: 999px; background: var(--taken); color: var(--text); font-size: .85rem; }
+.stab[aria-selected="true"] { background: var(--mine); color: var(--mine-text); font-weight: 650; }
+.sintro { margin: 2px 0 0; font-size: .85rem; color: var(--muted); }
+.knums { display: grid; grid-template-columns: 1fr 1fr; gap: 8px; }
+.knum { display: grid; gap: 2px; padding: 12px; background: var(--bg); border: 1px solid var(--line); border-radius: var(--radius); }
+.knum strong { font-size: 1.35rem; letter-spacing: -.01em; font-variant-numeric: tabular-nums; }
+.knum span { font-size: .75rem; color: var(--muted); line-height: 1.25; }
+.ucard > strong { font-size: .95rem; }
 .sresults.loading { opacity: .5; }
 
 /* Statistik: grøn = brugt, orange = sen start, grå = ikke brugt. */
@@ -231,7 +245,7 @@ button.utime.count-row:active { background: color-mix(in srgb, var(--mine) 12%, 
 .utime-count { text-align: right; }
 .cbar { height: 10px; border-radius: 5px; background: var(--taken); overflow: hidden; }
 .cbar-fill { display: block; height: 100%; min-width: 3px; border-radius: 5px; background: var(--taken-text); }
-.utime.count-row.hi .cbar-fill, .ucard .cbar-fill { background: var(--mine); }
+.utime.count-row.hi .cbar-fill, .utimes.all .cbar-fill { background: var(--mine); }
 .urow { display: flex; justify-content: space-between; align-items: center; gap: 10px; padding: 9px 12px; border-top: 1px solid var(--line); }
 .urow:first-child { border-top: 0; }
 .urow-when { display: grid; font-size: .85rem; min-width: 0; }
