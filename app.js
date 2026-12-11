@@ -1771,7 +1771,7 @@ function durationText(minutes) {
 
 function cancellationNodes(c) {
   const nodes = [el('h3', '', 'Afbud')];
-  if (!c || !c.total) return [...nodes, el('p', 'muted', 'Ingen afbud registreret endnu.')];
+  if (!c || !c.total) return [...nodes, el('p', 'muted', 'Ingen afbud med dette filter.')];
   nodes.push(el('p', 'muted', `${c.total} afbud siden ${shortDate(c.since)} (${c.span_days} dage)`));
   nodes.push(countBars(c.by_days, 'Dagen før'));
   const card = el('div', 'ucard');
@@ -1791,15 +1791,44 @@ function cancellationNodes(c) {
   return nodes;
 }
 
+// Hvad der blev af alle bookinger: brugt af den der bookede, af en anden, slettet før tiden, ikke brugt.
+const OUTCOMES = [
+  ['used', 'used', 'Brugt af den der bookede'], ['late_start', 'late', 'Brugt af en anden / sen start'],
+  ['cancelled', 'cancelled', 'Slettet før tiden'], ['unused', 'unused', 'Ikke brugt'],
+];
+
+function outcomeCard(o) {
+  const card = el('div', 'ucard');
+  const head = el('div', 'ucard-head');
+  head.append(el('strong', '', 'Alle bookinger'), el('span', 'muted', `${o.total} ${o.total === 1 ? 'booking' : 'bookinger'}`));
+  const bar = el('div', 'ubar tall');
+  const legend = el('div', 'ulegend column');
+  for (const [key, cls, name] of OUTCOMES) {
+    if (o[key]) {
+      const part = el('span', `ubar-part ${cls}`);
+      part.style.flexGrow = String(o[key]);
+      bar.append(part);
+    }
+    const item = el('span', `ulegend-item ${cls}`);
+    item.append(el('b', '', `${percent(o[key], o.total)} %`), el('span', '', ` ${name} (${o[key]})`));
+    legend.append(item);
+  }
+  bar.setAttribute('role', 'img');
+  bar.setAttribute('aria-label', OUTCOMES.map(([key, , name]) => `${name} ${percent(o[key], o.total)} %`).join(', '));
+  card.append(head, bar, legend);
+  return card;
+}
+
 function usageNodes(data) {
   const cancelled = cancellationNodes(data.cancellations);
   if (!data.count) {
-    return [...cancelled, el('h3', '', 'Bliver tiderne brugt?'), el('p', '', 'Ingen målinger endnu. Tider tælles, når de er slut.')];
+    return [...cancelled, el('h3', '', 'Bliver tiderne brugt?'), el('p', '', 'Ingen målte tider med dette filter. Tider tælles, når de er slut.')];
   }
   const span = data.first.slice(0, 10) === data.last.slice(0, 10)
     ? shortDate(data.first.slice(0, 10)) : `${shortDate(data.first.slice(0, 10))}–${shortDate(data.last.slice(0, 10))}`;
   const nodes = [...cancelled, el('h3', '', 'Bliver tiderne brugt?'),
     el('p', 'muted', `${data.count} ${data.count === 1 ? 'tid' : 'tider'} målt · ${span}`)];
+  if (data.outcomes?.total) nodes.push(outcomeCard(data.outcomes));
   if (data.taken.total) nodes.push(usageCard('Booket af andre', data.taken, data.grace));
   if (data.free.total) {
     nodes.push(el('p', 'ufree', `Ikke booket: ${data.free.total} · brugt alligevel: ${data.free.walk_in}`));
@@ -1837,19 +1866,147 @@ function usageNodes(data) {
   return nodes;
 }
 
+// Filtrene huskes på telefonen. Alle filtre gælder tidens dato og start, ikke hvornår afbuddet kom.
+const PERIODS = [['7', '7 dage'], ['30', '30 dage'], ['90', '90 dage'], ['all', 'Alt'], ['custom', 'Vælg datoer']];
+const QUICK_DAYS = [['Alle', []], ['Hverdage', [0, 1, 2, 3, 4]], ['Weekend', [5, 6]]];
+
+function statsFilter() {
+  const f = { period: 'all', from: '', to: '', days: [], starts: [], ...(saved.statsFilter || {}) };
+  saved.statsFilter = f;
+  return f;
+}
+
+// Fra/til som appen sender dem. Faste perioder regnes fra i dag og tilbage, uden slutdato,
+// så afbud på kommende tider også tæller med.
+function statsRange(f) {
+  if (f.period === 'custom') return [f.from, f.to];
+  if (f.period === 'all') return ['', ''];
+  return [isoDate(addDays(new Date(), 1 - Number(f.period))), ''];
+}
+
+function statsQuery(f) {
+  const [from, to] = statsRange(f);
+  const params = new URLSearchParams();
+  if (from) params.set('from', from);
+  if (to) params.set('to', to);
+  if (f.days.length && f.days.length < 7) params.set('days', f.days.join(','));
+  if (f.starts.length && f.starts.length < SLOT_STARTS.length) params.set('starts', f.starts.join(','));
+  const text = params.toString();
+  return text ? `?${text}` : '';
+}
+
+function filterText(f) {
+  const [from, to] = statsRange(f);
+  const period = f.period === 'custom'
+    ? (from || to ? `${from ? shortDate(from) : 'start'}–${to ? shortDate(to) : 'nu'}` : 'Alle datoer')
+    : PERIODS.find(([key]) => key === f.period)[1].replace('Alt', 'Alle datoer');
+  const days = QUICK_DAYS.find(([, list]) => list.join() === [...f.days].sort().join())?.[0];
+  const parts = [period];
+  if (f.days.length && f.days.length < 7) parts.push(days && days !== 'Alle' ? days.toLowerCase() : f.days.map((d) => SETTING_WEEKDAYS[d]).join(' '));
+  if (f.starts.length && f.starts.length < SLOT_STARTS.length) parts.push(f.starts.join(' '));
+  return parts.join(' · ');
+}
+
+// Knapper der kan slås til og fra. Ingen valgt betyder alle.
+function toggleChips(values, labels, chosen, onChange, className = '') {
+  const row = el('div', `weekdays ${className}`.trim());
+  row.append(...values.map((value, i) => {
+    const button = el('button', 'weekday', labels[i]);
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(chosen.includes(value)));
+    button.addEventListener('click', () => {
+      const at = chosen.indexOf(value);
+      if (at >= 0) chosen.splice(at, 1);
+      else chosen.push(value);
+      chosen.sort();
+      button.setAttribute('aria-pressed', String(at < 0));
+      onChange();
+    });
+    return button;
+  }));
+  return row;
+}
+
+function statsFilterPanel(f, refresh) {
+  const panel = el('details', 'sfilter');
+  const summary = el('summary', '');
+  const label = el('span', 'sfilter-text', filterText(f));
+  summary.append(el('span', 'sfilter-title', 'Filter'), label);
+  const changed = () => { label.textContent = filterText(f); save(); refresh(); };
+
+  const periods = el('div', 'segments');
+  const dates = el('div', 'sfilter-dates');
+  const from = el('input');
+  const to = el('input');
+  Object.assign(from, { type: 'date', value: f.from });
+  Object.assign(to, { type: 'date', value: f.to });
+  from.addEventListener('change', () => { f.from = from.value; changed(); });
+  to.addEventListener('change', () => { f.to = to.value; changed(); });
+  dates.append(field('Fra', from), field('Til', to));
+  dates.hidden = f.period !== 'custom';
+  for (const [key, name] of PERIODS) {
+    const button = el('button', 'segment', name);
+    button.type = 'button';
+    button.setAttribute('aria-pressed', String(f.period === key));
+    button.addEventListener('click', () => {
+      f.period = key;
+      periods.querySelectorAll('.segment').forEach((b) => b.setAttribute('aria-pressed', String(b === button)));
+      dates.hidden = key !== 'custom';
+      changed();
+    });
+    periods.append(button);
+  }
+
+  let days = toggleChips([0, 1, 2, 3, 4, 5, 6], SETTING_WEEKDAYS, f.days, changed);
+  const quick = el('div', 'segments small');
+  for (const [name, list] of QUICK_DAYS) {
+    const button = el('button', 'segment', name);
+    button.type = 'button';
+    button.addEventListener('click', () => {
+      f.days.splice(0, f.days.length, ...list);
+      const fresh = toggleChips([0, 1, 2, 3, 4, 5, 6], SETTING_WEEKDAYS, f.days, changed);
+      days.replaceWith(fresh);
+      days = fresh;
+      changed();
+    });
+    quick.append(button);
+  }
+  const starts = toggleChips(SLOT_STARTS, SLOT_STARTS, f.starts, changed, 'times');
+  const reset = action('Nulstil filter', 'secondary', () => {
+    saved.statsFilter = null;
+    save();
+    openStats();
+  });
+  panel.append(summary, el('span', 'muted', 'Periode'), periods, dates,
+    el('span', 'muted', 'Ugedage (ingen valgt = alle)'), quick, days,
+    el('span', 'muted', 'Starttider (ingen valgt = alle)'), starts, reset);
+  return panel;
+}
+
 async function openStats() {
   const title = el('h2', '', 'Statistik');
   const back = action('Tilbage', 'secondary', openMenu);
   if (!useServer()) return notConnected('Statistik', back);
-  const loading = el('p', 'muted', 'Henter...');
-  sheet(title, loading, back);
-  let nodes;
-  try {
-    nodes = usageNodes(await server('/api/usage'));
-  } catch (error) {
-    nodes = [el('p', '', `Kunne ikke hente statistik. ${error.message}`)];
+  const f = statsFilter();
+  const results = el('div', 'sresults');
+  let asked = 0;
+  async function refresh() {
+    const mine = ++asked;
+    results.classList.add('loading');
+    if (!results.childElementCount) results.append(el('p', 'muted', 'Henter...'));
+    let nodes;
+    try {
+      nodes = usageNodes(await server(`/api/usage${statsQuery(f)}`));
+    } catch (error) {
+      nodes = [el('p', '', `Kunne ikke hente statistik. ${error.message}`)];
+    }
+    // Kun det nyeste svar vises, hvis der blev trykket hurtigt flere gange.
+    if (mine !== asked) return;
+    results.classList.remove('loading');
+    results.replaceChildren(...nodes);
   }
-  if (loading.isConnected) sheet(title, ...nodes, back);
+  sheet(title, statsFilterPanel(f, refresh), results, back);
+  refresh();
 }
 
 // --- Push-notifikationer direkte fra vores server ----------------------------------------------
